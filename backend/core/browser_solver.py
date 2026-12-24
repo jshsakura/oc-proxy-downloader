@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from patchright.sync_api import Page, sync_playwright
 
-from core.host_policy import canonical_host, http_failure_message
+from core.host_policy import BUZZHEAVIER_DOMAINS, VIKINGFILE_DOMAINS, canonical_host, http_failure_message
 from core.hoster_common import HosterParseError, _format_size_bytes, _raise_for_dead_page
 from core.config import CONFIG_DIR
 
@@ -242,8 +242,7 @@ _FLOWS = {
     "datanodes.to": DATANODES_FLOW,
     "send.now": SEND_NOW_FLOW,
     **{domain: MIXDROP_FLOW for domain in MIXDROP_DOMAINS},
-    "vikingfile.com": VIKING_FLOW,
-    "vik1ngfile.site": VIKING_FLOW,
+    **{domain: VIKING_FLOW for domain in VIKINGFILE_DOMAINS},
     "akirabox.com": AKIRABOX_FLOW,
     "akirabox.to": AKIRABOX_FLOW,
 }
@@ -265,9 +264,8 @@ BROWSER_FLOW_HOSTS = frozenset({
     "send.cm",
     "tusfiles.com",
     "tusfiles.net",
-    "buzzheavier.com",
-    "bzzhr.co",
-    "bhvr.cc",
+    # No browser of ours, but each parse waits on FlareSolverr for up to minutes.
+    *BUZZHEAVIER_DOMAINS,
     "filecrypt.cc",
     "filecrypt.co",
     "filecrypt.to",
@@ -279,7 +277,7 @@ BROWSER_FLOW_HOSTS = frozenset({
 # captcha, so a build without one can refuse the link immediately. Send.now is
 # deliberately absent — it only shows a captcha sometimes, and FlareSolverr still
 # resolves the rest, so gating it up front would break links that do work.
-BROWSER_REQUIRED_HOSTS = frozenset({"gofile.io", "datanodes.to", *MIXDROP_DOMAINS, "vikingfile.com", "vik1ngfile.site", "akirabox.com", "akirabox.to", "rootz.so"})
+BROWSER_REQUIRED_HOSTS = frozenset({"gofile.io", "datanodes.to", *MIXDROP_DOMAINS, *VIKINGFILE_DOMAINS, "akirabox.com", "akirabox.to", "rootz.so"})
 
 
 def flow_for_host(host: str) -> BrowserFlow:

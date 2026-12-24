@@ -38,6 +38,8 @@ def core(monkeypatch):
     ("https://megaup.net/a", "megaup.net", 1),
     ("https://akirabox.to/a", "akirabox.com", 1),
     ("https://node.vik1ngfile.site/a", "vikingfile.com", 3),
+    ("https://vik1ngf1le.online/f/a", "vikingfile.com", 3),
+    ("https://vikingf1le.us.to/f/a", "vikingfile.com", 3),
     ("https://mxdrop.top/a", "mixdrop.ag", 1),
     ("https://mixdrop.top/a", "mixdrop.ag", 1),
     ("https://bunkrr.ru/f/a", "bunkr.si", 1),

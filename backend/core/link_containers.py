@@ -35,7 +35,7 @@ DESTINATION_HOSTS = frozenset({
     "filekeeper.net", "send.cm", "uptobox.com", "clicknupload.to", "filerio.in",
     "frdl.my", "letsupload.io", "bowfile.com", "doodrive.com", "solidfiles.com",
     "bayfiles.com", "qiwi.gg", "zippyshare.com", "teraboxapp.com",
-    "drive.google.com",
+    "drive.google.com", "buzzheavier.com",
 })
 
 

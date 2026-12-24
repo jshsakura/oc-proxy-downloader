@@ -140,6 +140,8 @@ SUPPORTED_DOWNLOAD_HOSTS: Tuple[str, ...] = (
     "rapidgator",
     "vikingfile",
     "vik1ngfile",
+    "vik1ngf1le",
+    "vikingf1le",
     "akirabox",
     "rootz.so",
     "mixdrop",

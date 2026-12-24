@@ -55,11 +55,12 @@ Windows 실행 파일은 **단일 파일 유지를 위해 브라우저를 번들
 | GoFile | 사이트의 무료 웹 세션; 등록·API 키 불필요 | 자체 브라우저가 필요한 현재 경로는 Docker 전용 |
 | MediaFire | Cloudflare 챌린지 때 FlareSolverr | 🟡 챌린지 안 뜨면 됨 |
 | MegaUp | FlareSolverr (항상) | ❌ 외부 FlareSolverr 필요 |
+| Buzzheavier | FlareSolverr (파일 페이지가 항상 Cloudflare 뒤에 있음) | ❌ 외부 FlareSolverr 필요 |
 | Bunkr | Cloudflare 챌린지 때 FlareSolverr | 🟡 암호화 CDN 링크는 해석 못 할 수 있음 |
 | **DataNodes** | **브라우저 (Turnstile 캡차)** | ❌ **Docker 전용** |
 | Send.now / Send.cm | 실제 다운로드 폼과 정상 브라우저 세션 | 현재 경로는 Docker 전용 |
 | **AkiraBox** (`akirabox.com`, `akirabox.to`) | **브라우저에서 유효기간 있는 다운로드 주소 발급** | ❌ **Docker 전용** |
-| **VikingFile** (`vikingfile.com`, `vik1ngfile.site`) | **브라우저와 Turnstile 캡차** | ❌ **Docker 전용** |
+| **VikingFile** (`vikingfile.com`, `vik1ngfile.site`, `vik1ngf1le.online`, `vikingf1le.us.to`) | **브라우저와 Turnstile 캡차** | ❌ **Docker 전용** |
 | **Rootz** (`rootz.so`) | **브라우저에서 파일 정보와 다운로드 주소 확인** | ❌ **Docker 전용** |
 | MixDrop | 파일 페이지는 없음. 없는 파일 페이지는 버튼을 기다리지 않고 바로 인식 | 미검증 |
 | **Rapidgator** | **브라우저와 캡차. 무료는 파일당 500MB 이하, 1개, 120분에 1파일** | ❌ **Docker 전용** |
@@ -84,10 +85,11 @@ Windows 실행 파일은 **단일 파일 유지를 위해 브라우저를 번들
 | GoFile | `gofile.io` |
 | MediaFire | `mediafire.com` |
 | MegaUp | `megaup.net` |
+| Buzzheavier | `buzzheavier.com`, `bzzhr.co`, `bhvr.cc` |
 | DataNodes | `datanodes.to` |
 | Send.now / Send.cm | `send.now`, `send.cm`, `tusfiles.com`, `tusfiles.net` |
 | AkiraBox | `akirabox.com`, `akirabox.to` |
-| VikingFile | `vikingfile.com`, `vik1ngfile.site` |
+| VikingFile | `vikingfile.com`, `vik1ngfile.site`, `vik1ngf1le.online`, `vikingf1le.us.to` |
 | Rootz | `rootz.so` |
 | MixDrop | `mixdrop.ag`, `mixdrop.top`, `mixdrop.co`, `mixdrop.to`, `mixdrop.sx`, `mixdrop.vc`, `mixdrop.ps`, `mixdrop.my`, `mixdrop.sn`, `mixdrop.click`, `mxdrop.top`, `mxdrop.to`, `mxdrop.click` |
 | Rapidgator | `rapidgator.net` |

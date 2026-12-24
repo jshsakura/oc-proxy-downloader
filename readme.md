@@ -56,11 +56,12 @@ The [host parsing and failure matrix](docs/HOSTER_CASES.md) lists the current ca
 | GoFile | The current guest website session; no registration/API key | Docker browser required for this flow |
 | MediaFire | FlareSolverr when Cloudflare-challenged | 🟡 Works unless challenged |
 | MegaUp | FlareSolverr (always) | ❌ Needs an external FlareSolverr |
+| Buzzheavier | FlareSolverr (the file page is always behind Cloudflare) | ❌ Needs an external FlareSolverr |
 | Bunkr | FlareSolverr when challenged | 🟡 Encrypted-CDN links may not resolve |
 | **DataNodes** | **a browser (Turnstile captcha)** | ❌ **Docker only** |
 | Send.now / Send.cm | Actual download forms in the normal browser session | Docker browser required for this flow |
 | **AkiraBox** (`akirabox.com`, `akirabox.to`) | **Browser to issue a short-lived download URL** | ❌ **Docker only** |
-| **VikingFile** (`vikingfile.com`, `vik1ngfile.site`) | **Browser and Turnstile captcha** | ❌ **Docker only** |
+| **VikingFile** (`vikingfile.com`, `vik1ngfile.site`, `vik1ngf1le.online`, `vikingf1le.us.to`) | **Browser and Turnstile captcha** | ❌ **Docker only** |
 | **Rootz** (`rootz.so`) | **Browser to verify metadata and resolve the file URL** | ❌ **Docker only** |
 | MixDrop | Nothing for the file page; a missing-file page is recognised right away instead of waiting for its button | Not verified |
 | **Rapidgator** | **Browser and captcha; free tier is 500 MB per file, one file, one per 120 minutes** | ❌ **Docker only** |
@@ -85,10 +86,11 @@ Registered does not mean proven. [HOSTER_CASES.md](docs/HOSTER_CASES.md) records
 | GoFile | `gofile.io` |
 | MediaFire | `mediafire.com` |
 | MegaUp | `megaup.net` |
+| Buzzheavier | `buzzheavier.com`, `bzzhr.co`, `bhvr.cc` |
 | DataNodes | `datanodes.to` |
 | Send.now / Send.cm | `send.now`, `send.cm`, `tusfiles.com`, `tusfiles.net` |
 | AkiraBox | `akirabox.com`, `akirabox.to` |
-| VikingFile | `vikingfile.com`, `vik1ngfile.site` |
+| VikingFile | `vikingfile.com`, `vik1ngfile.site`, `vik1ngf1le.online`, `vikingf1le.us.to` |
 | Rootz | `rootz.so` |
 | MixDrop | `mixdrop.ag`, `mixdrop.top`, `mixdrop.co`, `mixdrop.to`, `mixdrop.sx`, `mixdrop.vc`, `mixdrop.ps`, `mixdrop.my`, `mixdrop.sn`, `mixdrop.click`, `mxdrop.top`, `mxdrop.to`, `mxdrop.click` |
 | Rapidgator | `rapidgator.net` |
