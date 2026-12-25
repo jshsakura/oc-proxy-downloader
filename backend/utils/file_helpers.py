@@ -26,13 +26,45 @@ from services.sse_manager import sse_manager
 PART_SUFFIX = '.part'
 
 
+# Filesystems cap one name at 255 bytes. Leave room for ".part" and a "(n)" counter.
+MAX_FILE_NAME_BYTES = 255 - len(PART_SUFFIX) - 8
+# The end of a name that tells files apart: ".rar", and ".part2.rar" in a split set.
+_NAME_TAIL_RE = re.compile(r"(?:\.part\d+)?\.[^.\s]{1,15}$", re.IGNORECASE)
+_FALLBACK_NAME = "download"
+
+
+def disk_file_name(filename):
+    """The name to save under: decoded, path-safe and short enough for the disk."""
+    name = filename
+    # A host that mirrors a file from an address keeps the address's encoding as
+    # the name ("Wild%20Park%20Manager.rar"). A name with a literal space was
+    # never encoded as a whole, so its "%" is left alone.
+    if "%" in name and " " not in name:
+        try:
+            decoded = unquote(name, errors="strict")
+        except UnicodeDecodeError:
+            decoded = name
+        # "%2E" decodes to ".", which is a folder, not a name.
+        if decoded.isprintable() and decoded.strip(". "):
+            name = decoded
+    name = re.sub(r'[<>:"/\\|?*]', '_', name)
+    if not name.strip(". "):
+        return _FALLBACK_NAME
+
+    tail = _NAME_TAIL_RE.search(name)
+    suffix = tail.group(0) if tail else ""
+    stem = name[:len(name) - len(suffix)]
+    budget = MAX_FILE_NAME_BYTES - len(suffix.encode("utf-8"))
+    # Cutting bytes can split a character; "ignore" drops the broken tail.
+    stem = stem.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+    return stem + suffix
+
+
 def generate_file_path(filename, is_temporary=True):
     """Generate a file save path"""
     download_dir = get_download_path()
 
-    # Convert to a safe file name
-    safe_filename = re.sub(r'[<>:"/\\|?*]', '_', filename)
-    file_path = download_dir / safe_filename
+    file_path = download_dir / disk_file_name(filename)
 
     # Handle duplicate file names
     counter = 1

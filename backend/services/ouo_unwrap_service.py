@@ -57,6 +57,8 @@ _ALLOWED_HOSTS = (
     "megaup",
     "vikingfile",
     "vik1ngfile",
+    "vik1ngf1le",
+    "vikingf1le",
     "akirabox",
     "rootz.so",
     "mixdrop",

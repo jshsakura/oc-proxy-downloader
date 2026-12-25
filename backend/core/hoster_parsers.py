@@ -37,7 +37,8 @@ from core.hoster_sites import *  # noqa: F403
 from core.hoster_sites import BUNKR_HOSTS, _extract_megaup_file_info
 from core import hoster_legacy_sites as legacy
 from core.generic_links import parse_google_drive_sync
-from core.host_policy import http_failure_message
+from core.host_policy import BUZZHEAVIER_DOMAINS, VIKINGFILE_DOMAINS, http_failure_message
+from core.buzzheavier import _extract_buzzheavier_info, parse_buzzheavier_sync  # noqa: F401 -- registry targets
 # info_extract targets are also resolved via globals() by HOSTER_REGISTRY:
 from core.browser_solver import (
     BROWSER_REQUIRED_HOSTS,
@@ -111,7 +112,7 @@ class HosterSpec:
 
 
 HOSTER_REGISTRY = (
-    HosterSpec("Google Drive", ("drive.google.com", "drive.usercontent.google.com"), "parse_google_drive_sync"),
+    HosterSpec("Google Drive", ("drive.google.com", "drive.usercontent.google.com", "docs.google.com"), "parse_google_drive_sync"),
     HosterSpec("MultiUp", ("multiup.io",), "parse_multiup_sync", "_multiup_info_from_page"),
     HosterSpec(
         "MixDrop",
@@ -139,7 +140,8 @@ HOSTER_REGISTRY = (
     HosterSpec("MediaFire", ("mediafire.com",), "parse_mediafire_sync", "_extract_mediafire_file_info"),
     HosterSpec("Pixeldrain", ("pixeldrain.com",), "parse_pixeldrain_sync"),
     HosterSpec("Bunkr", BUNKR_HOSTS, "parse_bunkr_sync"),
-    HosterSpec("VikingFile", ("vikingfile.com", "vik1ngfile.site"), "parse_vikingfile_sync", "_extract_vikingfile_info"),
+    HosterSpec("VikingFile", VIKINGFILE_DOMAINS, "parse_vikingfile_sync", "_extract_vikingfile_info"),
+    HosterSpec("Buzzheavier", BUZZHEAVIER_DOMAINS, "parse_buzzheavier_sync", "_extract_buzzheavier_info"),
     HosterSpec("AkiraBox", ("akirabox.com", "akirabox.to"), "parse_akirabox_sync", "_extract_akirabox_info"),
     HosterSpec("Rootz", ("rootz.so",), "parse_rootz_sync"),
     HosterSpec("DataVaults", ("datavaults.co",), "parse_datavaults_sync", "_extract_datavaults_info"),

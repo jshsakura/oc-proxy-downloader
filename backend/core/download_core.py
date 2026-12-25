@@ -1352,7 +1352,7 @@ class DownloadCore:
         if not is_special_hoster_url(source_url):
             return
 
-        if host_key_for_url(source_url) in {"vikingfile.com", "akirabox.com", "rootz.so", "datavaults.co"}:
+        if host_key_for_url(source_url) in {"vikingfile.com", "akirabox.com", "rootz.so", "datavaults.co", "buzzheavier.com"}:
             return  # their full resolver already captures metadata in one visit
 
         async with self.special_preparse_semaphore:

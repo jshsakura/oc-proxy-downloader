@@ -119,3 +119,11 @@ TeraBox-NX 1.2.11 소스의 공유 해석 흐름을 파이썬으로 옮겼다. �
 - 암호는 주소의 `?pwd=`에서 읽는다.
 - 만료·삭제(-7, 2, 12), 암호 오류(-9, -12), 로그인 필요(-6)를 구분해 알린다.
 - 계정 쿠키가 있으면 `core/terabox_sdk.py`가 서버 후보를 받아 가장 빠른 곳에서 받는다. 측정과 한계는 [TERABOX_QR_LOGIN.md](TERABOX_QR_LOGIN.md)에 있다. 쿠키가 없으면 웹 dlink로 받는데, 무료 계정으로 쟀을 때 0.08MiB/s였다.
+
+## 2026-12-24 추가
+
+- **재시작한 컨테이너에서 브라우저 호스트가 전부 실패했다.** 12월 8일 재시작 뒤 `/tmp`에 지난 실행의 X 잠금 파일(`.X99-lock`)이 남아 Xvfb가 "Server is already active for display 99"로 바로 끝났다. 그 뒤 16일 동안 브라우저 실행 25번이 모두 "Missing X server or $DISPLAY"로 실패했고, DataNodes·Send.now·VikingFile·MixDrop·AkiraBox·Rootz·GoFile·Rapidgator가 여기에 해당한다. 시작 스크립트가 잠금 파일을 지우고 Xvfb를 띄우도록 고쳤다. 운영 컨테이너는 잠금을 지우고 Xvfb를 다시 띄워 복구했으며, 같은 컨테이너에서 화면 있는 Chromium 실행을 확인했다.
+- **Buzzheavier**(`buzzheavier.com`, `bzzhr.co`, `bhvr.cc`)를 넣었다. OUO 해석기는 이 주소를 최종 목적지로 받아들이는데 받는 코드가 없었다. 파일 페이지는 Cloudflare 뒤에 있고, 서명된 버튼 `hx-get="/<id>/download?t=<토큰>"`을 HTMX 헤더로 요청하면 204 응답의 `Hx-Redirect`에 저장 서버 주소가 온다. 토큰이 없으면 같은 헤더가 파일 페이지를 가리킨다. 확인 화면을 만난 세션은 통과 쿠키를 받아도 403이라 버튼 요청은 새 세션으로 한다. 실측: 이 용도로 올린 2,048B 파일을 운영 컨테이너에서 새 파서로 받아 SHA256 일치를 확인했다. 큰 파일의 속도와 동시 전송 한도는 재지 않았고 시작값은 1이다. 없는 주소는 제목이 "Not Found"인 페이지를 준다.
+- **VikingFile 도메인 두 개를 넣었다.** `vikingfile.com`은 11월 21일에 `vik1ngf1le.online`으로 넘어갔고, 미러 목록에 `vikingf1le.us.to` 주소가 있었다. 도메인 목록은 `host_policy.VIKINGFILE_DOMAINS` 한 곳에 두고 등록부·브라우저 흐름·슬롯·배지가 그것을 읽는다. 새 도메인에 직접 건 링크의 실전송은 아직 확인하지 않았다.
+- **저장 이름.** 주소 인코딩이 그대로 이름이 된 파일(`Wild%20Park%20Manager%20[…].rar`)은 풀어서 저장한다. 이름에 공백이 있으면 `%`를 건드리지 않는다. 255바이트를 넘는 이름은 확장자를 남기고 잘라서 "File name too long" 실패를 막는다.
+- 이번에 넣지 않은 것: FileCrypt는 보안 확인이 CutCaptcha로 바뀌어 11월 21일 여섯 번 모두 통과하지 못했다. OpenDrive는 수집기 표본 90개가 전부 404였다. KatFile은 OUO 허용 목록에만 있고 무료 흐름이 캡차와 대기라 받는 코드가 없다.

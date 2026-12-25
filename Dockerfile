@@ -106,6 +106,9 @@ export TZ=$TZ\n\
 \n\
 # Turnstile 캡차 우회용 가상 디스플레이.\n\
 # 헤드리스 크로미움에는 Turnstile 이 토큰을 내주지 않으므로 headful 로 띄워야 한다.\n\
+# 컨테이너를 재시작하면 /tmp 에 지난 실행의 잠금 파일이 남는다. 그대로 두면 Xvfb 가\n\
+# "Server is already active" 로 바로 끝나고 브라우저 호스트가 전부 실패한다.\n\
+rm -f "/tmp/.X${DISPLAY#:}-lock" "/tmp/.X11-unix/X${DISPLAY#:}"\n\
 Xvfb "$DISPLAY" -screen 0 1280x1200x24 -nolisten tcp &\n\
 \n\
 # 애플리케이션 실행\n\

@@ -20,6 +20,7 @@ def test_hoster_404_is_not_mislabeled_as_deleted():
 
 @pytest.mark.parametrize("url", [
     "https://vikingfile.com/f/abc", "https://vik1ngfile.site/f/abc",
+    "https://vik1ngf1le.online/f/abc", "https://vikingf1le.us.to/f/abc",
     "https://akirabox.com/abc/file", "https://akirabox.to/abc/file",
     "https://www.rootz.so/d/abc",
     "https://datavaults.co/abc/file.nsp",

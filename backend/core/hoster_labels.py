@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from core.host_policy import VIKINGFILE_DOMAINS
 from core.hoster_common import _host
 from core.hoster_parsers import _HOST_TO_SPEC
 
@@ -35,8 +36,7 @@ _SLUGS = {
     "mediafire.com": "mediafire",
     "pixeldrain.com": "pixeldrain",
     "multiup.io": "multiup",
-    "vikingfile.com": "vikingfile",
-    "vik1ngfile.site": "vikingfile",
+    **{domain: "vikingfile" for domain in VIKINGFILE_DOMAINS},
     "akirabox.com": "akirabox",
     "akirabox.to": "akirabox",
     "rootz.so": "rootz",

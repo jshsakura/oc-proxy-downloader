@@ -716,6 +716,8 @@ class TestOuoAllowedHostParity:
         [
             "https://vikingfile.com/f/abc123",
             "https://vik1ngfile.site/f/abc123",
+            "https://vik1ngf1le.online/f/abc123",
+            "https://vikingf1le.us.to/f/abc123",
             "https://akirabox.com/abc123",
             "https://rootz.so/d/abc123",
             "https://mixdrop.ag/f/abc123",

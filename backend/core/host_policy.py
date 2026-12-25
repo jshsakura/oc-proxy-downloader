@@ -48,6 +48,7 @@ SITE_DOWNLOAD_LIMITS = {
     "zippyshare.com": 1,
     "teraboxapp.com": 1,
     "ouo.io": 1,
+    "buzzheavier.com": 1,
     "drive.google.com": 1,
 }
 
@@ -57,8 +58,16 @@ BUNKR_HOSTS = (
     "bunkr.ci", "bunkr.ws", "bunkr.site", "bunkr.media", "bunkrr.su", "bunkrr.ru",
 )
 
+# VikingFile moves between look-alike domains; a link on any of them is the same
+# service. vik1ngf1le.online is where vikingfile.com redirected on 2026-11-21.
+VIKINGFILE_DOMAINS = (
+    "vikingfile.com", "vik1ngfile.site", "vik1ngf1le.online", "vikingf1le.us.to",
+)
+BUZZHEAVIER_DOMAINS = ("buzzheavier.com", "bzzhr.co", "bhvr.cc")
+
 HOST_ALIASES = {
     "drive.usercontent.google.com": "drive.google.com",
+    "docs.google.com": "drive.google.com",
     "ouo.press": "ouo.io",
     "send.cm": "send.now",
     "tusfiles.com": "send.now",
@@ -79,7 +88,8 @@ HOST_ALIASES = {
     "terasharelink.com": "teraboxapp.com",
     "filecrypt.co": "filecrypt.cc",
     "filecrypt.to": "filecrypt.cc",
-    "vik1ngfile.site": "vikingfile.com",
+    **{host: "vikingfile.com" for host in VIKINGFILE_DOMAINS[1:]},
+    **{host: "buzzheavier.com" for host in BUZZHEAVIER_DOMAINS[1:]},
     "akirabox.to": "akirabox.com",
     "mixdrop.top": "mixdrop.ag",
     "mxdrop.top": "mixdrop.ag",
