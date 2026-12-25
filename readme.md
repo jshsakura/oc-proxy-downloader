@@ -96,7 +96,7 @@ Registered does not mean proven. [HOSTER_CASES.md](docs/HOSTER_CASES.md) records
 | Rapidgator | `rapidgator.net` |
 | Bunkr | `bunkr.si`, `.ru`, `.la`, `.is`, `.to`, `.ax`, `.black`, `.cr`, `.fi`, `.pk`, `.ph`, `.sk`, `.ci`, `.ws`, `.site`, `.media`, `bunkrr.su`, `bunkrr.ru` |
 | TeraBox | `teraboxapp.com`, `terabox.app`, `terabox.com`, `1024terabox.com`, `1024tera.com`, `nephobox.com`, `terasharelink.com` (public shares, one row per file) |
-| Google Drive | `drive.google.com` (a public single file only) |
+| Google Drive | `drive.google.com`, `docs.google.com` (a public single file only) |
 | DataVaults | `datavaults.co` (stops at human verification) |
 | FileKeeper, DooDrive, ClicknUpload, FileRio, FRDL, LetsUpload, BowFile, Uptobox, SolidFiles, BayFiles, Qiwi | `filekeeper.net`, `doodrive.com`, `clicknupload.*` and `clickndownload.org`, `filerio.in`, `frdl.my`, `letsupload.io`, `bowfile.com`, `uptobox.com`, `solidfiles.com`, `bayfiles.com`, `qiwi.gg` |
 | Other HTTP links | Any direct file URL. HTML or JSON error pages are rejected before saving |

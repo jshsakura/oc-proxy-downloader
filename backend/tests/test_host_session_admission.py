@@ -35,6 +35,7 @@ def core(monkeypatch):
     ("https://send.cm/a", "send.now", 1),
     ("https://tusfiles.com/a", "send.now", 1),
     ("https://drive.usercontent.google.com/download?id=a", "drive.google.com", 1),
+    ("https://docs.google.com/uc?id=a&export=download", "drive.google.com", 1),
     ("https://megaup.net/a", "megaup.net", 1),
     ("https://akirabox.to/a", "akirabox.com", 1),
     ("https://node.vik1ngfile.site/a", "vikingfile.com", 3),

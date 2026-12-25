@@ -95,7 +95,7 @@ Windows 실행 파일은 **단일 파일 유지를 위해 브라우저를 번들
 | Rapidgator | `rapidgator.net` |
 | Bunkr | `bunkr.si`, `.ru`, `.la`, `.is`, `.to`, `.ax`, `.black`, `.cr`, `.fi`, `.pk`, `.ph`, `.sk`, `.ci`, `.ws`, `.site`, `.media`, `bunkrr.su`, `bunkrr.ru` |
 | TeraBox | `teraboxapp.com`, `terabox.app`, `terabox.com`, `1024terabox.com`, `1024tera.com`, `nephobox.com`, `terasharelink.com` (공개 공유. 파일마다 한 줄로 등록됨) |
-| Google Drive | `drive.google.com` (공개 단일 파일만) |
+| Google Drive | `drive.google.com`, `docs.google.com` (공개 단일 파일만) |
 | DataVaults | `datavaults.co` (사람 확인에서 중단) |
 | FileKeeper, DooDrive, ClicknUpload, FileRio, FRDL, LetsUpload, BowFile, Uptobox, SolidFiles, BayFiles, Qiwi | `filekeeper.net`, `doodrive.com`, `clicknupload.*`와 `clickndownload.org`, `filerio.in`, `frdl.my`, `letsupload.io`, `bowfile.com`, `uptobox.com`, `solidfiles.com`, `bayfiles.com`, `qiwi.gg` |
 | 그 밖의 HTTP 링크 | 직접 파일 주소면 모두. HTML·JSON 오류 페이지는 저장 전에 거부합니다 |

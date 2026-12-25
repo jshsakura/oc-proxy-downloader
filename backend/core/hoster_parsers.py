@@ -112,7 +112,7 @@ class HosterSpec:
 
 
 HOSTER_REGISTRY = (
-    HosterSpec("Google Drive", ("drive.google.com", "drive.usercontent.google.com"), "parse_google_drive_sync"),
+    HosterSpec("Google Drive", ("drive.google.com", "drive.usercontent.google.com", "docs.google.com"), "parse_google_drive_sync"),
     HosterSpec("MultiUp", ("multiup.io",), "parse_multiup_sync", "_multiup_info_from_page"),
     HosterSpec(
         "MixDrop",

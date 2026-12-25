@@ -67,6 +67,7 @@ BUZZHEAVIER_DOMAINS = ("buzzheavier.com", "bzzhr.co", "bhvr.cc")
 
 HOST_ALIASES = {
     "drive.usercontent.google.com": "drive.google.com",
+    "docs.google.com": "drive.google.com",
     "ouo.press": "ouo.io",
     "send.cm": "send.now",
     "tusfiles.com": "send.now",

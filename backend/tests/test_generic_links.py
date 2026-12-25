@@ -2,7 +2,7 @@ import pytest
 from urllib.parse import parse_qs, urlparse
 from core.generic_links import google_drive_file_id, parse_google_drive_sync, google_drive_confirmation
 from core.hoster_common import HosterParseError
-from core.hoster_parsers import is_special_hoster_url
+from core.hoster_parsers import is_special_hoster_url, parse_special_hoster_sync
 
 
 @pytest.mark.parametrize('url', ['https://drive.google.com/file/d/public-id/view?usp=sharing',
@@ -51,3 +51,18 @@ async def test_fragmented_confirmation_is_read_completely_and_bounded():
     assert await read_confirmation_body(Stream()) == b'<form>confirmed</form>'
     with pytest.raises(HosterParseError, match='상한'):
         await read_confirmation_body(Stream(), limit=7)
+
+
+def test_an_old_docs_google_download_link_resolves_like_a_drive_link():
+    url = 'https://docs.google.com/uc?id=file-id&export=download'
+
+    parsed = parse_special_hoster_sync(url)
+
+    assert is_special_hoster_url(url)
+    assert parse_qs(urlparse(parsed['download_link']).query)['id'] == ['file-id']
+    assert urlparse(parsed['download_link']).hostname == 'drive.usercontent.google.com'
+
+
+def test_a_google_document_is_refused_because_it_is_not_a_file():
+    with pytest.raises(HosterParseError):
+        parse_special_hoster_sync('https://docs.google.com/document/d/doc-id/edit')
