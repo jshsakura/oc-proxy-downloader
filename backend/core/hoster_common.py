@@ -21,6 +21,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from core.config import get_config
+from core.desktop_browser import fetch_page, is_desktop
 from core.site_tags import SITE_TAGS
 
 
@@ -196,6 +197,12 @@ def _cloudflare_challenge_seen(response=None, text: str = "") -> bool:
     )
 
 
+def _uses_own_browser() -> bool:
+    """Desktop app without a FlareSolverr of its own: the installed browser stands in."""
+    configured = (get_config().get("flaresolverr_url") or os.environ.get("FLARESOLVERR_URL") or "").strip()
+    return is_desktop() and not configured
+
+
 def _flaresolverr_request_get(
     url: str,
     *,
@@ -204,6 +211,8 @@ def _flaresolverr_request_get(
     max_timeout_ms: int = FLARESOLVERR_MAX_TIMEOUT_MS,
     proxies: Optional[Dict[str, str]] = None,
 ) -> Optional[dict]:
+    if _uses_own_browser():
+        return fetch_page(url, referer=referer, proxies=proxies, timeout_ms=max_timeout_ms)
     payload = {
         "cmd": "request.get",
         "url": url,

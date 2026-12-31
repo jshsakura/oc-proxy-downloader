@@ -22,6 +22,7 @@ from core.hoster_common import (
     HosterParseError, HosterParseResult, _cookies_dict, DEFAULT_HOSTER_USER_AGENT,
     _cloudflare_challenge_seen, _raise_for_dead_page, _extract_size_from_text,
 )
+from core.desktop_browser import launch
 from core.host_policy import http_failure_message
 from core.terabox_share import parse_terabox_share_sync
 from core.config import CONFIG_DIR
@@ -340,7 +341,7 @@ def _parse_browser(site,url,proxies):
     from core.link_containers import inspect_terabox_download
     browser._require_display();deadline=browser.Deadline(180 if site.protocol=='rapidgator' else 120)
     with browser._queued_browser_slot(site.domains[0],deadline),browser.sync_playwright() as pw:
-        instance=pw.chromium.launch(headless=False)
+        instance=launch(pw)
         try:
             # Browser and file request must use the same route and session.
             options={'viewport':browser.VIEWPORT}

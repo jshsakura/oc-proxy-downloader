@@ -355,8 +355,7 @@ def create_app() -> FastAPI:
                 return index_response()
     else:
         # When the frontend was not found in either path
-        warning_message = f"[WARNING] Frontend not found. Looked in {docker_path} (for Docker) and {local_dev_path} (for Local Dev)."
-        print(warning_message)
+        print("[LOG] No bundled frontend: serving the API only")
 
         @app.get("/")
         async def root():

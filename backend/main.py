@@ -13,8 +13,10 @@ if getattr(sys, 'frozen', False):
     from pathlib import Path
     # Create a config folder in the same directory as the executable
     exe_dir = Path(sys.executable).parent
-    config_dir = exe_dir / "config"
-    config_dir.mkdir(exist_ok=True)
+    # The desktop app points this at the user's own data folder instead, because
+    # its install folder is not writable.
+    config_dir = Path(os.environ.get("OC_CONFIG_DIR") or exe_dir / "config")
+    config_dir.mkdir(parents=True, exist_ok=True)
     os.environ['OC_CONFIG_DIR'] = str(config_dir)
     print(f"Loading OC Proxy Downloader...")
     print(f"[LOG] Standalone config directory: {config_dir}")
@@ -39,6 +41,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from utils.logging import setup_logging, replace_print
 from core.app_factory import create_app
+from core.desktop_browser import fetch_page, is_desktop
 
 # Load the .env file
 if getattr(sys, 'frozen', False):
@@ -142,6 +145,25 @@ def force_cleanup_threads():
         pass
 
 
+def stop_with_app(server):
+    """Stop when the desktop app goes away.
+
+    The app holds the other end of stdin, so the read ends when the app closes and
+    also when it crashes. Without this the engine would keep running unseen.
+    """
+    sys.stdin.buffer.read()
+    server.should_exit = True
+    time.sleep(6)
+    os._exit(0)
+
+
+def check_browser(url):
+    """``--check-browser URL``: prove that this build can drive the installed browser."""
+    solution = fetch_page(url)
+    print(json.dumps({"ok": bool(solution), "length": len((solution or {}).get("response", ""))}))
+    return 0 if solution else 1
+
+
 def main():
     """Main server start function"""
     print("=" * 60)
@@ -175,7 +197,7 @@ def main():
 
         config = uvicorn.Config(
             app,  # pass the app object directly in the PyInstaller environment
-            host="0.0.0.0",
+            host=os.environ.get('OC_HOST', '0.0.0.0'),
             port=port,
             reload=False,
             log_level="critical",
@@ -187,6 +209,8 @@ def main():
             timeout_graceful_shutdown=3,  # shorten the shutdown timeout
         )
         server = uvicorn.Server(config)
+        if is_desktop():
+            threading.Thread(target=stop_with_app, args=(server,), daemon=True).start()
 
         # Additional loading message for standalone only
         if getattr(sys, 'frozen', False):
@@ -225,4 +249,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-browser":
+        sys.exit(check_browser(sys.argv[2]))
     main()

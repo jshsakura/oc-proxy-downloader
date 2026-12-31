@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from patchright.sync_api import Page, sync_playwright
 
+from core.desktop_browser import installed_browser, is_desktop, launch, proxy_settings
 from core.host_policy import BUZZHEAVIER_DOMAINS, VIKINGFILE_DOMAINS, canonical_host, http_failure_message
 from core.hoster_common import HosterParseError, _format_size_bytes, _raise_for_dead_page
 from core.config import CONFIG_DIR
@@ -135,6 +136,8 @@ QUEUE_WAIT_MESSAGE = "같은 사이트의 다른 링크를 처리하는 중이�
 # Classified by error_messages as a terminal, clearly-explained failure rather than
 # something the user could fix by retrying.
 BROWSER_UNSUPPORTED_MESSAGE = (
+    "이 링크를 받으려면 Google Chrome 이나 Microsoft Edge 가 필요합니다"
+) if is_desktop() else (
     "이 호스터는 브라우저 캡차 우회가 필요하며 Docker 버전에서만 지원됩니다 "
     "(standalone 빌드에는 브라우저가 포함되어 있지 않습니다)"
 )
@@ -474,31 +477,6 @@ def _capture_download_response(response, page_url: str, captured: Dict[str, str]
         return
 
 
-def _proxy_settings(proxies: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
-    """Translate a requests-style proxy mapping into Playwright's proxy option.
-
-    Credentials embedded in the URL (``http://user:pass@host:port``) have to be
-    split out, because Chromium ignores userinfo in a --proxy-server value.
-    """
-    if not proxies:
-        return None
-    raw = proxies.get("https") or proxies.get("http")
-    if not raw:
-        return None
-
-    parsed = urlparse(raw)
-    if not parsed.hostname:
-        return None
-
-    port = f":{parsed.port}" if parsed.port else ""
-    settings = {"server": f"{parsed.scheme or 'http'}://{parsed.hostname}{port}"}
-    if parsed.username:
-        settings["username"] = parsed.username
-    if parsed.password:
-        settings["password"] = parsed.password
-    return settings
-
-
 @contextmanager
 def _queued_browser_slot(host: str, deadline: "Deadline"):
     """Take this site's turn, then one of the shared browser slots.
@@ -531,8 +509,11 @@ def is_browser_supported() -> bool:
     """Whether this build can actually drive a browser.
 
     Turnstile never issues a token to a headless browser, so a real display is
-    required. Only the Docker image provides one (Xvfb) and ships Chromium.
+    required. The Docker image provides one (Xvfb) and ships Chromium; the desktop
+    app borrows the user's own screen and Chrome or Edge.
     """
+    if is_desktop():
+        return installed_browser() is not None
     return bool(os.environ.get("DISPLAY"))
 
 
@@ -792,7 +773,7 @@ def solve_download_page(
     """
     _require_display()
     deadline = Deadline(SOLVE_BUDGET_SEC)
-    proxy = _proxy_settings(proxies)
+    proxy = proxy_settings(proxies)
     captured: Dict[str, str] = {}
 
     def on_download(download) -> None:
@@ -810,7 +791,7 @@ def solve_download_page(
     host = (urlparse(url).hostname or "").lower()
     with _queued_browser_slot(host, deadline):
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=False)
+            browser = launch(pw)
             page = None
             try:
                 context = browser.new_context(
@@ -916,9 +897,9 @@ def resolve_rootz_page(url: str, proxies: Optional[Dict[str, str]] = None) -> tu
     deadline = Deadline(SOLVE_BUDGET_SEC)
     with _queued_browser_slot("rootz.so", deadline):
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=False)
+            browser = launch(pw)
             try:
-                context = browser.new_context(viewport=VIEWPORT, proxy=_proxy_settings(proxies))
+                context = browser.new_context(viewport=VIEWPORT, proxy=proxy_settings(proxies))
                 page = context.new_page()
                 metadata: Dict[str, object] = {}
 
