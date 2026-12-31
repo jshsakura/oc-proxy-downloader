@@ -5,8 +5,14 @@ name: Desktop app (Windows, macOS, Linux)
 on:
   push:
     branches: ["feat/desktop-app"]
-    paths: ["client/**", "backend/**", "standalone/engine.spec", ".github/workflows/desktop.yml"]
+    paths: ["client/**", "backend/**", "standalone/engine.spec", "standalone/installer.iss", "standalone/desktop_smoke.py", ".github/workflows/desktop.yml"]
   workflow_dispatch:
+  # release.yml 이 태그를 넘겨 부른다. 산출물은 릴리스에 붙는다.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -34,6 +40,15 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      # 버전의 정본은 backend/core/version.py 하나다.
+      - name: Read version
+        run: |
+          VERSION=$(sed -nE 's/^CURRENT_VERSION *= *"v?([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' backend/core/version.py)
+          [ -n "$VERSION" ] || { echo "::error::version.py 에서 버전을 읽지 못했습니다."; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         with:
@@ -70,7 +85,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze
-          flutter build ${{ matrix.target }} --release
+          flutter build ${{ matrix.target }} --release --build-name "$VERSION"
 
       - name: Put the engine inside the app
         run: |
@@ -105,23 +120,31 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DAppVersion=$((Select-String -Path client/pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches.Groups[1].Value) standalone\installer.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$env:VERSION" standalone\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Disk image (macOS)
         if: matrix.target == 'macos'
         run: |
           mkdir -p out/dmg && cp -R "$APP" out/dmg/ && ln -s /Applications out/dmg/Applications
-          hdiutil create -volname ocproxy -srcfolder out/dmg -ov -format UDZO out/ocproxy-${{ matrix.name }}.dmg
+          hdiutil create -volname ocproxy -srcfolder out/dmg -ov -format UDZO "out/ocproxy-$VERSION-${{ matrix.name }}.dmg"
           rm -rf out/dmg
 
       - name: Archive (Linux)
         if: matrix.target == 'linux'
-        run: mkdir -p out && tar -C "$APP" -czf out/ocproxy-${{ matrix.name }}.tar.gz .
+        run: mkdir -p out && tar -C "$APP" -czf "out/ocproxy-$VERSION-${{ matrix.name }}.tar.gz" .
+
+      - name: Checksum
+        working-directory: out
+        run: |
+          for f in ocproxy-*; do
+            python -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()+' *'+sys.argv[1])" "$f" > "$f.sha256"
+          done
+          cat ./*.sha256
 
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: ocproxy-${{ matrix.name }}
           path: out/
           retention-days: 30
+          if-no-files-found: error
