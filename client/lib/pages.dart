@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'app.dart';
+import 'desk.dart';
 import 'lang.dart';
 import 'plat.dart';
 import 'ui.dart';
@@ -273,6 +274,7 @@ void detail(BuildContext context, App app, Unit u) {
             app.toggleRoute(u);
             Navigator.pop(c);
           }),
+        if (app.local && !u.grp && u.st == 'done' && i.path.isNotEmpty) Btn(tr('파일 열기'), pal: p, icon: 'view', onTap: () => openFile(i.path)),
         if (app.local && u.st == 'done' && i.path.isNotEmpty) Btn(tr('폴더 열기'), pal: p, icon: 'folder', onTap: () => reveal(i.path)),
         if (!u.grp)
           Btn(tr('이 링크 검수'), pal: p, icon: 'find', onTap: () {
@@ -715,8 +717,9 @@ const _routes = ['manual', 'auto', 'balance', 'direct', 'vpn'];
 
 /// 설정 화면입니다. 값은 서버의 /api/settings 와 같습니다.
 class SetPage extends StatelessWidget {
-  const SetPage({super.key, required this.app});
+  const SetPage({super.key, required this.app, required this.desk});
   final App app;
+  final Desk desk;
 
   void _qr(BuildContext context) => app.run(() async {
         final j = await app.call('POST', '/api/terabox/qr/start');
@@ -783,6 +786,9 @@ class SetPage extends StatelessWidget {
     Widget val(String t) => Padding(padding: const EdgeInsets.only(right: 6), child: Text(t, style: ts(12, p.soft, num: true)));
     Widget sw(String key, String label, [String? sub]) => row('bell', label, sub: sub, [
           Toggle(pal: p, on: cfg[key] == true, label: label, onTap: () => app.set(() => cfg[key] = cfg[key] != true)),
+        ]);
+    Widget opt(String icon, String key, String label, String sub) => row(icon, label, sub: sub, [
+          Toggle(pal: p, on: desk.flag(key), label: label, onTap: () => desk.setFlag(key, !desk.flag(key))),
         ]);
     Widget slide(String key, int mx, int d) => SizedBox(
           width: mob ? 110 : 180,
@@ -870,10 +876,28 @@ class SetPage extends StatelessWidget {
               ]),
               theme,
             ]),
+            if (desktop) ...[
+              _cap(p, tr('이 컴퓨터')),
+              _Rows(pal: p, children: [
+                opt('link', 'clip', tr('복사한 링크 알아채기'), tr('지원하는 사이트의 주소를 복사하면 받을지 물어봅니다.')),
+                opt('bell', 'notify', tr('시스템 알림'), tr('창이 가려져 있을 때 완료와 실패를 알립니다. 누르면 받은 폴더가 열립니다.')),
+                opt('save', 'tray', tr('창을 닫아도 계속 받기'), tr('창을 닫으면 트레이에 남습니다. 끄려면 트레이 메뉴에서 끝내기를 누르세요.')),
+                opt('home', 'autostart', tr('컴퓨터를 켤 때 시작'), tr('창을 띄우지 않고 트레이에서 시작합니다.')),
+                if (app.local) opt('moon', 'awake', tr('받는 동안 절전 막기'), tr('다운로드가 끝나면 원래 절전 설정으로 돌아갑니다.')),
+                if (app.local)
+                  row('timer', tr('다 받으면'), sub: tr('이번 한 번만 적용됩니다. 하기 전에 60초를 셉니다.'), [
+                    pick(tr(afters[app.after]!), [for (final v in afters.values) tr(v)], (i) => app.set(() => app.after = afters.keys.elementAt(i))),
+                  ]),
+              ]),
+            ],
             _cap(p, app.t('concurrency_legend')),
             _Rows(pal: p, children: [
               row('down', app.t('max_concurrent_label'), sub: app.t('max_concurrent_hint'), [val('${n('max_concurrent_downloads', 3)}'), slide('max_concurrent_downloads', 20, 3)]),
               row('list', app.t('max_per_host_label'), sub: app.t('max_per_host_hint'), [val('${n('max_per_host_downloads', 1)}'), slide('max_per_host_downloads', 10, 1)]),
+              if (app.hasLimit)
+                row('wave', tr('속도 제한'), sub: tr('모든 다운로드를 합친 속도입니다. 고르면 바로 적용됩니다.'), [
+                  pick(app.limitText(app.limit), [for (final n in speedLimits) app.limitText(n)], (i) => app.setLimit(speedLimits[i])),
+                ]),
               row('net', app.t('download_route_label'), sub: '${app.t('download_route_hint')}${const ['vpn', 'auto', 'balance'].contains(rt) && !app.proxies.any((x) => x.on) ? '\n${app.t('download_route_needs_proxy')}' : ''}', [pick(app.t('download_route_$rt'), [for (final e in _routes) app.t('download_route_$e')], (i) => app.set(() => cfg['download_route'] = _routes[i]))]),
               row('link', app.t('flaresolverr_url_label'), sub: app.local ? tr('비워 두면 이 PC의 크롬이나 엣지로 Cloudflare 확인을 통과합니다.') : '${app.t('flaresolverr_url_hint')}${s('flaresolverr_url').isEmpty ? '\n${tr('지금 쓰는 주소')}: ${s('flaresolverr_url_effective')}' : ''}', [field(p, app.t('flaresolverr_url_placeholder'), init: s('flaresolverr_url'), width: fw, on: (t) => cfg['flaresolverr_url'] = t)]),
             ]),
@@ -950,6 +974,10 @@ class SetPage extends StatelessWidget {
               row('info', '${app.ver['current_version'] ?? '-'}', [
                 Text(app.ver['update_available'] == true ? '${app.t('update_available')} · ${app.ver['latest_version']}' : app.t('latest_version'), style: ts(12, app.ver['update_available'] == true ? stColor('down', p) : p.good, w: FontWeight.w700)),
                 const SizedBox(width: 10),
+                if (desktop && app.ver['update_available'] == true) ...[
+                  Btn(app.updating == null ? tr('업데이트') : tr('받는 중 {n}%', {'n': (app.updating! * 100).round()}), pal: p, icon: 'down', onTap: app.updating == null ? desk.update : null),
+                  const SizedBox(width: 4),
+                ],
                 Btn('GitHub', pal: p, onTap: () => openUrl('https://github.com/jshsakura/oc-proxy-downloader')),
                 const SizedBox(width: 4),
                 Btn('Docker Hub', pal: p, onTap: () => openUrl('https://hub.docker.com/r/jshsakura/oc-proxy-downloader')),

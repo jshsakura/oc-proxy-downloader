@@ -52,9 +52,11 @@ const hasEngine = false;
 
 Future<({String url, String password})> startEngine(void Function() onExit) => throw UnsupportedError('web');
 
-void stopEngine() {}
+Future<void> stopEngine() async {}
 
 Future<String?> pickFolder() async => null;
+
+void openFile(String path) {}
 
 void reveal(String path) {}
 

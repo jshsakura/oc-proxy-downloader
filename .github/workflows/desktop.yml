@@ -64,7 +64,7 @@ jobs:
 
       - name: Linux build tools
         if: matrix.target == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libayatana-appindicator3-dev xvfb
 
       - name: Install engine dependencies
         run: pip install -r backend/requirements.txt pyinstaller pytest pytest-asyncio
@@ -105,7 +105,14 @@ jobs:
 
       # 파일이 있다고 도는 것은 아니다. 앱을 켜서 앱이 엔진을 띄우고 엔진이 대답하는지 본다.
       - name: Start the app and wait for its engine
-        run: python standalone/desktop_smoke.py "${{ matrix.target }}" "$APP"
+        run: mkdir -p shots && python standalone/desktop_smoke.py "${{ matrix.target }}" "$APP" "shots/${{ matrix.target }}.png"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.target != 'linux'
+        with:
+          name: shots-${{ matrix.target }}
+          path: shots/
+          retention-days: 7
 
       - name: Drive the installed browser with the packaged engine
         env:

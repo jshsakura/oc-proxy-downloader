@@ -16,6 +16,7 @@ from sqlalchemy import and_
 from core.models import StatusEnum, DownloadRequest
 from core.config import get_config, get_download_path
 from core.i18n import get_translations
+from core.throttle import throttle
 from utils.sse import send_sse_message
 from services.sse_manager import sse_manager
 # The legacy synchronous download manager has been removed
@@ -190,6 +191,8 @@ async def download_file_content(response, file_path, initial_size, total_size, r
                     except Exception as write_error:
                         print(f"[ERROR] 파일 쓰기 중 알 수 없는 오류: {write_error}")
                         raise
+
+                await throttle.wait(len(chunk))
 
                 # Performance improvement: widen the check interval (every 128 chunks = every 1MB)
                 if cancel_signal.is_cancelled(req.id) or chunk_count % 128 == 0:

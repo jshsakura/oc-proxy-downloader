@@ -52,7 +52,10 @@ String apiOrigin() => readPref('server') ?? '';
 String? readToken() => readPref('token');
 void writeToken(String? t) => writePref('token', t);
 
-void copyText(String t) => Clipboard.setData(ClipboardData(text: t));
+/// 앱이 스스로 복사한 글자입니다. 클립보드 감지가 이것을 새 링크로 보지 않게 합니다.
+String lastCopied = '';
+
+void copyText(String t) => Clipboard.setData(ClipboardData(text: lastCopied = t));
 
 Future<String?> pasteText() async => (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
 
@@ -75,8 +78,50 @@ final _engine = () {
 
 final hasEngine = _engine.existsSync();
 
+String appHome() => _home;
+
 Process? _running;
+
+/// 앱이 켜져 있는 동안 쥐고 있어야 합니다. 놓으면 잠금이 풀립니다.
 RandomAccessFile? _lock;
+
+/// 앱을 또 켜면 먼저 켜진 앱에서 불립니다.
+void Function()? onSecondLaunch;
+
+/// 이 앱이 처음 켜진 것이면 true 입니다. 이미 켜져 있으면 그 앱에 창을 보여 달라고 알립니다.
+Future<bool> claimSingle() async {
+  Directory(_home).createSync(recursive: true);
+  final note = File('$_home${_sep}single');
+  final f = await File('$_home${_sep}lock').open(mode: FileMode.append);
+  try {
+    _lock = await f.lock(FileLock.exclusive);
+  } on FileSystemException {
+    await f.close();
+    if (!note.existsSync()) return false;
+    final parts = note.readAsStringSync().split(' ');
+    try {
+      final s = await Socket.connect(InternetAddress.loopbackIPv4, int.parse(parts.first), timeout: const Duration(seconds: 3));
+      s.write(parts.last);
+      await s.close();
+    } on SocketException {
+      // 먼저 켜진 앱이 막 꺼지는 중입니다.
+    }
+    return false;
+  }
+  final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final key = _secret();
+  note.writeAsStringSync('${server.port} $key', flush: true);
+  server.listen((s) async {
+    // 아무 프로그램이나 창을 부르지 못하게 파일에 적은 값과 맞춰 봅니다.
+    final got = await s.cast<List<int>>().transform(utf8.decoder).join().timeout(const Duration(seconds: 3), onTimeout: () => '');
+    s.destroy();
+    if (got == key && _lock != null) onSecondLaunch?.call();
+  });
+  return true;
+}
+
+final _rnd = Random.secure();
+String _secret() => List.generate(32, (_) => _rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 
 /// 엔진을 켜고 주소와 이번 실행에만 쓰는 비밀번호를 돌려줍니다.
 ///
@@ -84,21 +129,10 @@ RandomAccessFile? _lock;
 /// 엔진은 앱이 쥔 stdin 이 닫히면 스스로 꺼지므로 앱이 죽어도 남지 않습니다.
 Future<({String url, String password})> startEngine(void Function() onExit) async {
   final data = Directory('$_home${_sep}engine')..createSync(recursive: true);
-  if (_lock == null) {
-    final f = await File('$_home${_sep}lock').open(mode: FileMode.append);
-    try {
-      _lock = await f.lock(FileLock.exclusive);
-    } on FileSystemException {
-      await f.close();
-      throw const EngineError('ocproxy가 이미 켜져 있습니다.');
-    }
-  }
   final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   final port = probe.port;
   await probe.close();
-  final rnd = Random.secure();
-  String secret() => List.generate(32, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-  final password = secret();
+  final password = _secret();
   final p = _running = await Process.start(_engine.path, [], workingDirectory: data.path, environment: {
     'OC_DESKTOP': '1',
     'OC_HOST': '127.0.0.1',
@@ -106,7 +140,7 @@ Future<({String url, String password})> startEngine(void Function() onExit) asyn
     'OC_CONFIG_DIR': data.path,
     'AUTH_USERNAME': 'local',
     'AUTH_PASSWORD': password,
-    'JWT_SECRET_KEY': secret(),
+    'JWT_SECRET_KEY': _secret(),
     'JWT_EXPIRATION_HOURS': '87600',
     'LOG_LEVEL': 'WARNING',
     // 브라우저로 화면을 따로 열지 않게 합니다.
@@ -139,17 +173,26 @@ Future<({String url, String password})> startEngine(void Function() onExit) asyn
     await Future<void>.delayed(const Duration(milliseconds: 200));
   }
   http.close(force: true);
-  stopEngine();
+  unawaited(stopEngine());
   throw const EngineError('다운로드 엔진을 켜지 못했습니다.');
 }
 
-void stopEngine() {
+/// 엔진에 끝내라고 알리고 꺼질 때까지 기다립니다. 10초가 지나면 강제로 끝냅니다.
+Future<void> stopEngine() async {
   final p = _running;
   _running = null;
-  p?.stdin.close();
+  if (p == null) return;
+  await p.stdin.close();
+  await p.exitCode.timeout(const Duration(seconds: 10), onTimeout: () {
+    p.kill();
+    return -1;
+  });
 }
 
 Future<String?> pickFolder() => getDirectoryPath();
+
+/// 받은 파일을 기본 프로그램으로 엽니다.
+void openFile(String path) => Platform.isWindows ? Process.run('explorer', [path]) : Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [path]);
 
 /// 받은 파일을 탐색기나 파인더에서 보여 줍니다.
 void reveal(String path) {

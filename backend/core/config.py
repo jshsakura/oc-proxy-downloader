@@ -80,6 +80,8 @@ DEFAULT_CONFIG = {
     # small files on another host (each host gets its own queue). See download_core.
     "max_concurrent_downloads": 8,
     "max_per_host_downloads": 3,
+    # Total download speed in MB/s across every transfer. 0 means no limit.
+    "speed_limit_mb": 0,
     # Below this size (MB), the Telegram start notification is suppressed so a
     # small file sends only one (completion) message instead of a near-
     # simultaneous start+complete pair. 0 disables the suppression.

@@ -146,6 +146,14 @@ String hostOf(String url) {
 
 String mmss(int s) => s >= 3600 ? '${s ~/ 3600}:${(s % 3600 ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}' : '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 
+/// 다 받은 뒤에 할 일입니다. 한 번 하고 나면 다시 '그대로 두기' 로 돌아갑니다.
+const afters = {'none': '그대로 두기', 'quit': '앱 끄기', 'sleep': 'PC 절전', 'off': 'PC 끄기'};
+
+/// 고를 수 있는 속도 제한(MB/s)입니다. 0 은 제한 없음입니다.
+const speedLimits = [0, 1, 2, 5, 10, 20, 50];
+
+final _link = RegExp(r'https?://[^\s"<>\\|^`{}]+', caseSensitive: false);
+
 class ApiError implements Exception {
   ApiError(this.text);
   final String text;
@@ -203,6 +211,85 @@ class App extends ChangeNotifier {
   ({String proxy, String step, int cur, int total})? trying;
   ({int done, int total})? auditing;
   bool proxyOk = false;
+
+  /// 복사하거나 끌어다 놓은 것에서 찾아 아직 받지 않은 링크입니다.
+  List<String> offer = [];
+  List<String> _domains = [];
+  String after = 'none';
+
+  /// 다 받은 뒤의 동작까지 남은 초입니다. null 이면 세고 있지 않습니다.
+  int? afterIn;
+  Timer? _afterT;
+
+  /// 업데이트를 받은 비율입니다. null 이면 받고 있지 않습니다.
+  double? updating;
+
+  /// 설치형이 시스템 알림을 띄우려고 듣습니다.
+  void Function(Note, Item?)? onNote;
+
+  /// 받는 중이거나 곧 받을 파일의 수입니다. 자동 재시도를 기다리는 것도 셉니다.
+  int get working => _items.values.where((i) => const ['down', 'parse', 'wait'].contains(i.st) || i.retryAt.isNotEmpty).length;
+  int get failed => _items.values.where((i) => i.st == 'fail').length;
+
+  bool get hasLimit => cfg.containsKey('speed_limit_mb');
+  int get limit => (cfg['speed_limit_mb'] as num?)?.round() ?? 0;
+  String limitText(int mb) => mb == 0 ? tr('제한 없음') : '$mb MB/s';
+
+  void setLimit(int mb) => run(() async {
+        final now = await call('GET', '/api/settings') as Map<String, dynamic>;
+        now['speed_limit_mb'] = cfg['speed_limit_mb'] = mb;
+        await call('POST', '/api/settings', now);
+        notifyListeners();
+      }, ok: '${tr('속도 제한')}: ${limitText(mb)}');
+
+  /// 글에서 지원하는 사이트의 링크만 골라냅니다. 이미 목록에 있는 것은 뺍니다.
+  List<String> findLinks(String text) {
+    if (text.length > 5 << 20) return [];
+    final have = {for (final i in _items.values) ...[i.url, i.origin]};
+    bool known(String url) {
+      final h = hostOf(url);
+      // 구글 문서 주소는 파일이 아닌 것이 더 많아 뺍니다.
+      return h != 'docs.google.com' && (h.startsWith('bunkr') || _domains.any((d) => h == d || h.endsWith('.$d')));
+    }
+
+    return {
+      for (final m in _link.allMatches(text)) m[0]!.replaceAll('&amp;', '&').replaceFirst(RegExp(r'''[).,;:!?\]']+$'''), ''),
+    }.where((u) => !have.contains(u) && known(u)).toList();
+  }
+
+  Future<void> takeOffer() async {
+    final l = offer;
+    offer = [];
+    notifyListeners();
+    if (l.isNotEmpty) await addLinks(l);
+  }
+
+  /// 모든 파일을 한꺼번에 멈추거나 이어받습니다.
+  void everything(bool go) => run(() async {
+        final l = _items.values.where((i) => go ? i.st == 'stop' : const ['down', 'parse', 'wait'].contains(i.st)).toList();
+        await _each(l, (i) => '/api/downloads/${go ? 'start' : 'stop'}/${i.id}');
+      }, ok: tr(go ? '모두 이어받습니다.' : '모두 정지했습니다.'));
+
+  void countdown(String what, VoidCallback go) {
+    afterIn = 60;
+    _afterT?.cancel();
+    _afterT = Timer.periodic(const Duration(seconds: 1), (t) {
+      afterIn = afterIn! - 1;
+      if (afterIn! <= 0) {
+        cancelAfter();
+        go();
+      }
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void cancelAfter() {
+    _afterT?.cancel();
+    after = 'none';
+    afterIn = null;
+    notifyListeners();
+  }
 
   Pal get pal => pals.firstWhere((p) => p.key == theme, orElse: () => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark ? pals[1] : pals[0]);
   List<Item> get items => _itemsMemo ??= _items.values.toList()..sort((a, b) => b.id.compareTo(a.id));
@@ -463,10 +550,20 @@ class App extends ChangeNotifier {
     if (want != lang && langs.any((l) => l.$1 == want)) await loadLang(want);
     theme = '${cfg['theme'] ?? 'system'}';
     await Future.wait([loadLists(), loadProxy(), loadSide()]);
+    if (installed) await _loadDomains();
     _sub?.cancel();
     _sub = events('$base/api/events${token == null ? '' : '?token=${Uri.encodeComponent(token!)}'}').listen(_onEvent);
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  /// 옛 서버에는 이 주소가 없습니다. 그때는 링크 찾기만 쉬고 나머지는 그대로 씁니다.
+  Future<void> _loadDomains() async {
+    try {
+      _domains = ((await call('GET', '/api/hosters'))['domains'] as List).cast<String>();
+    } on ApiError {
+      _domains = [];
+    }
   }
 
   int _n = 0;
@@ -629,10 +726,10 @@ class App extends ChangeNotifier {
     final n = i.name.isEmpty ? '#$id' : i.name;
     switch (i.st) {
       case 'done':
-        say('${tr('다운로드 완료')}: $n', 'ok');
+        say('${tr('다운로드 완료')}: $n', 'ok', true, i);
         if (filter != 'done' && filter != 'all') dots.add('done');
       case 'fail':
-        say('${tr('다운로드 실패')}: $n${i.note.isEmpty ? '' : ' · ${i.note}'}', 'fail');
+        say('${tr('다운로드 실패')}: $n${i.note.isEmpty ? '' : ' · ${i.note}'}', 'fail', true, i);
       case 'down' when before == 'parse' || before == 'wait':
         say('${tr('다운로드 시작')}: $n', 'info');
     }
@@ -687,7 +784,7 @@ class App extends ChangeNotifier {
     return out;
   }
 
-  void say(String text, [String kind = 'info', bool keep = true]) {
+  void say(String text, [String kind = 'info', bool keep = true, Item? about]) {
     toast = Note(kind, text, _now);
     toastSeq++;
     _toastT?.cancel();
@@ -696,6 +793,7 @@ class App extends ChangeNotifier {
       notifyListeners();
     });
     if (keep && kind != 'busy') {
+      onNote?.call(toast!, about);
       log.insert(0, toast!);
       if (log.length > 60) log.removeLast();
       if (!inbox) unread++;
@@ -795,19 +893,27 @@ class App extends ChangeNotifier {
   Future<void> add() async {
     final ls = urlC.text.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
     if (ls.isEmpty) return say(tr('다운로드 링크를 입력하세요.'), 'fail', false);
+    if (await addLinks(ls, pwC.text) == 0) return;
+    urlC.clear();
+    pwC.clear();
+    askPw = false;
+    notifyListeners();
+  }
+
+  /// 링크를 차례로 추가하고 추가한 수를 돌려줍니다.
+  Future<int> addLinks(List<String> ls, [String password = '']) async {
     var added = 0;
     for (final u in ls) {
-      final ok = await run(() => _add(u, pwC.text, route == 'proxy'));
+      final ok = await run(() => _add(u, password, route == 'proxy'));
       if (ok) added++;
     }
     if (added > 0) {
-      urlC.clear();
-      pwC.clear();
-      askPw = false;
+      offer = [for (final u in offer) if (!ls.contains(u)) u];
       say(added > 1 ? tr('다운로드 {n}개를 추가했습니다.', {'n': added}) : t('download_added_successfully'), 'ok', false);
       _later();
     }
     notifyListeners();
+    return added;
   }
 
   Future<void> _delete(List<int> ids, String ok) => run(() async {
@@ -881,6 +987,7 @@ class App extends ChangeNotifier {
   void dispose() {
     _timer?.cancel();
     _toastT?.cancel();
+    _afterT?.cancel();
     _reload?.cancel();
     _sub?.cancel();
     urlC.dispose();

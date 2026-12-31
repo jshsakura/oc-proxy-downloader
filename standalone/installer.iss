@@ -36,5 +36,11 @@ Source: "..\client\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags:
 Name: "{group}\ocproxy"; Filename: "{app}\ocproxy.exe"
 Name: "{userdesktop}\ocproxy"; Filename: "{app}\ocproxy.exe"; Tasks: desktopicon
 
+[Registry]
+; 앱에서 켠 자동 시작을 지울 때 함께 지운다.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "ocproxy"; ValueType: none; Flags: dontcreatekey uninsdeletevalue
+
 [Run]
+; 앱 안에서 업데이트하면 조용히 설치되므로 끝난 뒤 앱을 다시 켠다.
+Filename: "{app}\ocproxy.exe"; Flags: nowait skipifnotsilent
 Filename: "{app}\ocproxy.exe"; Description: "{cm:LaunchProgram,ocproxy}"; Flags: nowait postinstall skipifsilent

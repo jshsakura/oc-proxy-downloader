@@ -94,6 +94,7 @@ from core.generic_links import google_drive_confirmation, read_confirmation_body
 from core.link_containers import is_container_url, resolve_container_sync, admission_url
 from core.hoster_common import HosterParseError
 from core.i18n import get_translations
+from core.throttle import throttle
 
 
 DEFAULT_DOWNLOAD_USER_AGENT = (
@@ -625,6 +626,7 @@ class DownloadCore:
         # ceiling (total cap). Limits come from config so the user can tune them.
         self.MAX_CONCURRENT_DOWNLOADS, self.MAX_PER_HOST_DOWNLOADS = _read_concurrency_limits()
         self.total_download_semaphore = DownloadSlots(self.MAX_CONCURRENT_DOWNLOADS)
+        throttle.set_limit_mb(get_config().get("speed_limit_mb"))
         # Existing host queues survive configuration updates.
         self._site_semaphores: Dict[str, DownloadSlots] = {}
         # Mirror hosts already failed per row, so a MultiUp link moves on.
@@ -657,6 +659,7 @@ class DownloadCore:
 
     def refresh_concurrency_settings(self) -> None:
         """Update existing queues; holders drain before admitting more work."""
+        throttle.set_limit_mb(get_config().get("speed_limit_mb"))
         self.MAX_CONCURRENT_DOWNLOADS, self.MAX_PER_HOST_DOWNLOADS = _read_concurrency_limits()
         self.total_download_semaphore.set_limit(self.MAX_CONCURRENT_DOWNLOADS)
         for slot_key, slots in tuple(self._site_semaphores.items()):

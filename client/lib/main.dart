@@ -3,13 +3,18 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'desk.dart';
 import 'home.dart';
 import 'lang.dart';
 import 'pages.dart';
 import 'plat.dart';
 import 'ui.dart';
 
-void main() => runApp(const Root());
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await openDesk(args);
+  runApp(const Root());
+}
 
 class Root extends StatefulWidget {
   const Root({super.key});
@@ -22,25 +27,28 @@ class _RootState extends State<Root> {
   final app = App();
   final nav = GlobalKey<NavigatorState>();
   late final AppLifecycleListener life;
+  late final desk = Desk(app, _mayQuit);
 
   @override
   void initState() {
     super.initState();
-    life = AppLifecycleListener(onExitRequested: _exit);
+    life = AppLifecycleListener(onExitRequested: () async => await _mayQuit() ? AppExitResponse.exit : AppExitResponse.cancel);
+    desk.start();
   }
 
   /// 엔진도 함께 꺼지므로, 받는 중이면 창을 닫기 전에 묻습니다.
-  Future<AppExitResponse> _exit() async {
+  Future<bool> _mayQuit() async {
     final n = app.items.where((i) => ['down', 'parse', 'wait'].contains(i.st)).length;
-    if (!app.local || n == 0) return AppExitResponse.exit;
+    if (!app.local || n == 0) return true;
     var ok = false;
     await notice(nav.currentContext!, icon: 'alert', title: tr('받는 중인 파일이 {n}개 있습니다', {'n': n}), text: tr('앱을 닫으면 다운로드도 멈춥니다.'), ok: tr('닫기'), danger: true, onOk: () => ok = true);
-    return ok ? AppExitResponse.exit : AppExitResponse.cancel;
+    return ok;
   }
 
   @override
   void dispose() {
     life.dispose();
+    desk.dispose();
     app.dispose();
     super.dispose();
   }
@@ -60,7 +68,8 @@ class _RootState extends State<Root> {
             splashFactory: NoSplash.splashFactory,
             highlightColor: Colors.transparent,
           ),
-          home: Shell(app: app),
+          builder: (context, child) => DeskFrame(app: app, child: child!),
+          home: Shell(app: app, desk: desk),
         ),
       );
 }
@@ -71,8 +80,9 @@ Color _kindColor(String k) => switch (k) { 'ok' => const Color(0xFF7EE2A0), 'fai
 String _kindIcon(String k) => switch (k) { 'ok' => 'check', 'fail' => 'alert', 'busy' => 'retry', _ => 'info' };
 
 class Shell extends StatelessWidget {
-  const Shell({super.key, required this.app});
+  const Shell({super.key, required this.app, required this.desk});
   final App app;
+  final Desk desk;
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +117,7 @@ class Shell extends StatelessWidget {
         ]),
       );
     }
-    final page = switch (app.view) { 'dash' => DashPage(app: app), 'proxy' => ProxyPage(app: app), 'set' => SetPage(app: app), _ => Home(app: app) };
+    final page = switch (app.view) { 'dash' => DashPage(app: app), 'proxy' => ProxyPage(app: app), 'set' => SetPage(app: app, desk: desk), _ => Home(app: app) };
     final body = AnimatedSwitcher(
       duration: const Duration(milliseconds: 240),
       switchInCurve: Curves.easeOutCubic,
@@ -131,6 +141,34 @@ class Shell extends StatelessWidget {
                   ? Column(children: [Expanded(child: body), const SizedBox(height: 10), Dock(app: app, mob: true)])
                   : Row(children: [Dock(app: app, mob: false), const SizedBox(width: 18), Expanded(child: body)]),
             ),
+            if (app.offer.isNotEmpty || app.afterIn != null)
+              Positioned(
+                left: mob ? 12 : null,
+                right: mob ? 12 : 18,
+                bottom: lift + (mob ? 52 : 0),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  if (app.afterIn != null)
+                    _Ask(
+                      width: mob ? null : 380,
+                      icon: const Ico('timer', size: 20, color: _toastInk),
+                      title: '${tr(afters[app.after]!)} · ${tr('{n}초 뒤', {'n': app.afterIn!})}',
+                      text: tr('다운로드가 모두 끝났습니다.'),
+                      no: tr('취소'),
+                      onNo: app.cancelAfter,
+                    ),
+                  if (app.offer.isNotEmpty)
+                    _Ask(
+                      width: mob ? null : 380,
+                      icon: HostIcon(hostOf(app.offer.first).split('.').reversed.elementAtOrNull(1) ?? '', size: 34),
+                      title: tr('다운로드 링크 {n}개를 찾았습니다', {'n': app.offer.length}),
+                      text: app.offer.first,
+                      yes: tr('받기'),
+                      onYes: app.takeOffer,
+                      no: tr('닫기'),
+                      onNo: () => app.set(() => app.offer = []),
+                    ),
+                ]),
+              ),
             if (app.inbox) Positioned(left: mob ? 12 : 112, right: mob ? 12 : null, bottom: mob ? 78 : 18, child: Inbox(app: app, width: mob ? null : 360)),
             if (meter != null)
               Positioned(
@@ -190,6 +228,50 @@ class _Pill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(color: _toastBg, borderRadius: BorderRadius.circular(12), boxShadow: const [BoxShadow(color: Color(0x47000000), blurRadius: 24, offset: Offset(0, 8))]),
         child: Row(mainAxisSize: MainAxisSize.min, children: children),
+      );
+}
+
+/// 오른쪽 위에 떠서 답을 기다리는 카드입니다.
+class _Ask extends StatelessWidget {
+  const _Ask({required this.icon, required this.title, required this.text, required this.no, required this.onNo, this.yes, this.onYes, this.width});
+  final Widget icon;
+  final String title, text, no;
+  final String? yes;
+  final VoidCallback onNo;
+  final VoidCallback? onYes;
+  final double? width;
+
+  Widget _btn(String t, VoidCallback on, bool main) => Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: Press(
+          onTap: on,
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 13),
+            decoration: BoxDecoration(color: main ? hit : const Color(0x24FFFAF0), borderRadius: BorderRadius.circular(10)),
+            child: Center(widthFactor: 1, child: Text(t, style: ts(13, main ? deep : _toastInk, w: FontWeight.w700))),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: width,
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+        decoration: BoxDecoration(color: _toastBg, borderRadius: BorderRadius.circular(14), boxShadow: const [BoxShadow(color: Color(0x47000000), blurRadius: 24, offset: Offset(0, 8))]),
+        child: Row(children: [
+          icon,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(13, _toastInk, w: FontWeight.w700, h: 1.35)),
+              Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(11.5, const Color(0x9EFFFAF0), h: 1.45)),
+            ]),
+          ),
+          _btn(no, onNo, false),
+          if (yes != null) _btn(yes!, onYes!, true),
+        ]),
       );
 }
 

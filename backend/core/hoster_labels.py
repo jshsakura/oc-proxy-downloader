@@ -95,3 +95,10 @@ def hoster_label(url: Optional[str]) -> str:
         if bare.endswith(f".{domain}"):
             return candidate.name
     return bare
+
+
+def supported_domains() -> list[str]:
+    """Domains a link can be recognised by, e.g. when it is copied to the clipboard."""
+    return sorted(
+        {domain.removeprefix("www.") for domain in _HOST_TO_SPEC} | set(_EXTRA_LABELS)
+    )
