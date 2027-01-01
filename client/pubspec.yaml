@@ -102,11 +102,11 @@ flutter:
   fonts:
     - family: Plex
       fonts:
-        - asset: assets/fonts/IBMPlexSansKR-Regular.ttf
+        - asset: assets/fonts/OcproxySansKR-Regular.ttf
           weight: 400
-        - asset: assets/fonts/IBMPlexSansKR-Medium.ttf
+        - asset: assets/fonts/OcproxySansKR-Medium.ttf
           weight: 500
-        - asset: assets/fonts/IBMPlexSansKR-Bold.ttf
+        - asset: assets/fonts/OcproxySansKR-Bold.ttf
           weight: 700
     - family: Baloo
       fonts:
