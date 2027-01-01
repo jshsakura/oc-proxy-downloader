@@ -24,12 +24,14 @@ def _small(monkeypatch):
     monkeypatch.setattr(dc, "MIN_SPLIT_SIZE", 1_000_000)
     monkeypatch.setattr(mh, "MIN_SPLIT_SIZE", 1_000_000)
     monkeypatch.setattr(lanes, "_BACKOFF_SEC", 0)
+    monkeypatch.setattr(dc, "SPLIT_FALLBACK_WAIT_SEC", 0.3)
 
 
 class Ranged:
     """Serves exact ranges and can drop, refuse or slow down single answers."""
 
-    def __init__(self, most=99, drops=0, slow=0.0, etags=None, whole_speed=None):
+    def __init__(self, most=99, drops=0, slow=0.0, etags=None, linger=0.0):
+        self.linger = linger  # how long a closed connection is still counted
         self.most, self.drops, self.slow, self.etags = most, drops, slow, etags
         self.open = self.peak = 0
         self.asked = []
@@ -64,7 +66,10 @@ class Ranged:
                 await asyncio.sleep(self.slow)
             return reply
         finally:
-            self.open -= 1
+            asyncio.get_running_loop().call_later(self.linger, self._forget)
+
+    def _forget(self):
+        self.open -= 1
 
 
 async def get(core, req):
@@ -99,9 +104,11 @@ async def test_a_resume_is_split_too(serve, tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("most", [1, 2])
-async def test_a_host_that_counts_connections_still_gives_the_file(serve, most):
-    server, core = Ranged(most=most, slow=0.001), dc.DownloadCore()
+@pytest.mark.parametrize("most", [1, 2, 3])
+@pytest.mark.parametrize("linger", [0, 0.15])
+async def test_a_host_that_counts_connections_still_gives_the_file(serve, monkeypatch, most, linger):
+    monkeypatch.setattr(lanes, "_BACKOFF_SEC", 0.1)
+    server, core = Ranged(most=most, slow=0.001, linger=linger), dc.DownloadCore()
     req = request_for(await serve(server))
     await get(core, req)
     assert_intact(req, BIG)

@@ -164,6 +164,8 @@ DEFAULT_MAX_CONCURRENT_DOWNLOADS = 8
 DEFAULT_MAX_PER_HOST_DOWNLOADS = 3
 DEFAULT_CONNECTIONS_PER_FILE = 4
 MAX_CONNECTIONS_PER_FILE = 8
+# Lets a host that counts connections forget the ones just closed.
+SPLIT_FALLBACK_WAIT_SEC = 3
 # Sane bounds so a bad config value can't open unlimited sockets or stall everything.
 CONCURRENCY_MIN = 1
 CONCURRENCY_MAX = 32
@@ -2984,6 +2986,7 @@ class DownloadCore:
                 except LanesRefused:
                     print(f"[LOG] 여러 연결을 거절하는 호스트 - 연결 하나로 이어받기: {urlparse(current_url).hostname}")
                     self._single_connection_hosts.add(urlparse(current_url).hostname)
+                    await asyncio.sleep(SPLIT_FALLBACK_WAIT_SEC)
                     continue
                 except Exception as e:
                     if isinstance(e, ResumeMismatch) and resume_mismatches < 2:

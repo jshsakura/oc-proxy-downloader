@@ -84,7 +84,7 @@ async def ordered(parts: List[Tuple[int, int]], fetch: Fetch, lanes: int) -> Asy
 
     async def lane() -> None:
         nonlocal alive, failure
-        piece = None
+        refusals = 0
         try:
             while waiting and failure is None:
                 async with changed:
@@ -93,10 +93,18 @@ async def ordered(parts: List[Tuple[int, int]], fetch: Fetch, lanes: int) -> Asy
                 if failure is not None or not waiting:
                     break
                 piece = waiting.popleft()
-                await fill(piece)
-        except LaneRefused:
-            # Someone who is still welcome takes it, before anything later.
-            waiting.appendleft(piece)
+                try:
+                    await fill(piece)
+                    refusals = 0
+                except LaneRefused:
+                    # Someone who is still welcome takes it, before anything later.
+                    waiting.appendleft(piece)
+                    refusals += 1
+                    # A host may count a connection for a moment after it closed,
+                    # so the last one left asks again before giving up.
+                    if alive > 1 or refusals >= _ATTEMPTS:
+                        break
+                    await asyncio.sleep(_BACKOFF_SEC * refusals)
         except Exception as error:
             failure = failure or error
         finally:
