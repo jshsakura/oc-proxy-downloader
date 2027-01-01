@@ -29,6 +29,7 @@ from core.error_messages import (
 from core.host_policy import host_key_for_url
 from core.link_containers import admission_url
 from core.proxy_manager import proxy_manager
+from services.extract_service import extract_service
 from services.mirror_failover import needs_failover, switch_to_next_mirror
 from services.name_resolver import name_resolver
 from services.sse_manager import sse_manager
@@ -138,6 +139,7 @@ class DownloadService:
             # Resilience: one bad sweep must not kill the loop, or every later
             # auto-retry silently stops. Log and continue on the next tick.
             try:
+                extract_service.recheck()
                 await self._sweep_due_retries()
             except Exception as e:
                 print(f"[ERROR] 자동 재시도 스윕 실패: {e}")

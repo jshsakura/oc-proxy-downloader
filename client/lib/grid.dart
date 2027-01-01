@@ -26,7 +26,8 @@ const _drop = ['date', 'size', 'route', 'speed', 'prog'];
 
 /// 비밀번호가 필요한 링크는 재시도할 때 비밀번호를 먼저 묻습니다.
 void actOn(BuildContext context, App app, Unit u) {
-  final i = u.item;
+  final i = u.item, x = unpackAction(context, app, u);
+  if (x != null && u.st == 'done' && (u.pack!.unpacking || u.pack!.exPw)) return x.$3();
   if (i == null || i.st != 'fail' || i.retrying || !'${i.note} ${i.action}'.contains('?pwd=')) return app.act(u);
   sheet(context, app, title: app.t('password_modal_title'), width: 360, body: (c, _) {
     var v = '';
@@ -46,10 +47,41 @@ void actOn(BuildContext context, App app, Unit u) {
   });
 }
 
+/// 압축의 비밀번호를 묻고 다시 풉니다.
+void askUnpack(BuildContext context, App app, Item i) => sheet(context, app, title: tr('압축 비밀번호'), width: 360, body: (c, _) {
+      var v = '';
+      void go() {
+        Navigator.pop(c);
+        app.unpack(i, v.trim());
+      }
+
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(tr('자주 쓰는 비밀번호는 설정에 적어 두면 알아서 넣어 봅니다.'), style: ts(12.5, app.pal.soft, h: 1.5)),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: field(app.pal, app.t('password_placeholder'), on: (t) => v = t, done: (_) => go())),
+          const SizedBox(width: 8),
+          Btn(tr('압축 풀기'), pal: app.pal, onTap: go),
+        ]),
+      ]);
+    });
+
+/// 압축 파일이면 지금 할 수 있는 동작의 아이콘, 이름, 할 일입니다.
+(String, String, VoidCallback)? unpackAction(BuildContext context, App app, Unit u) {
+  final i = u.pack;
+  if (i == null || !app.canUnpack) return null;
+  if (i.unpacking) return ('stop', tr('압축 풀기 취소'), () => app.stopUnpack(i));
+  if (i.exPw) return ('key', tr('비밀번호 넣고 풀기'), () => askUnpack(context, app, i));
+  return ('todo', tr('압축 풀기'), () => app.unpack(i));
+}
+
 /// 줄의 주 단추에 쓸 아이콘과 이름입니다.
 (String, String) mainAction(App app, Unit u) {
   final i = u.item;
   if (i != null && i.retrying) return ('stop', app.t('action_cancel_retry'));
+  final x = app.canUnpack && u.st == 'done' ? u.pack : null;
+  if (x != null && x.unpacking) return ('stop', tr('압축 풀기 취소'));
+  if (x != null && x.exPw) return ('key', tr('비밀번호 넣고 풀기'));
   return switch (u.st) {
     'stop' => ('play', app.t(u.p > 0 ? 'action_resume' : 'action_start')),
     'fail' => ('retry', app.t(i?.kind == 'auth_required' ? 'retry_blocked_auth_required' : 'action_retry')),
@@ -199,11 +231,13 @@ class _LineState extends State<_Line> {
 
   Future<void> _menu(Offset at) async {
     final app = widget.app, u = widget.u, p = app.pal, i = u.head, a = mainAction(app, u);
-    final saved = app.local && u.st == 'done' && i.path.isNotEmpty;
+    final place = (u.pack ?? i).place, x = unpackAction(context, app, u);
+    final saved = app.local && u.st == 'done' && place.isNotEmpty, out = u.pack?.ex == 'done';
     final items = <(String, VoidCallback)>[
       (a.$2, () => actOn(context, app, u)),
-      if (saved && !u.grp) (tr('파일 열기'), () => openFile(i.path)),
-      if (saved) (tr('폴더 열기'), () => reveal(i.path)),
+      if (x != null && x.$2 != a.$2) (x.$2, x.$3),
+      if (saved && (out || !u.grp)) (tr(out ? '푼 것 열기' : '파일 열기'), () => app.tell(openFile(place))),
+      if (saved) (tr('폴더 열기'), () => app.tell(reveal(place))),
       (app.t('copy_download_link'), () => copyLink(app, u)),
       (app.t('action_details'), () => detail(context, app, u)),
       if (!u.grp) (tr('이 링크 검수'), () => app.probe(i)),
@@ -225,6 +259,7 @@ class _LineState extends State<_Line> {
     final app = widget.app, u = widget.u, p = app.pal, kid = widget.kid, cols = widget.cols;
     final picked = app.sel.contains(u.id), isOpen = app.open.contains(u.id);
     final a = mainAction(app, u), warn = u.item?.kind == 'auth_required' && u.st == 'fail';
+    final bust = u.st == 'done' && u.pack?.ex == 'failed';
     final sub = [
       u.host,
       if (!cols.contains('prog') && u.st != 'done') '${u.p.toStringAsFixed(0)}%',
@@ -233,6 +268,7 @@ class _LineState extends State<_Line> {
       if (!cols.contains('route')) app.t(u.route == 'proxy' ? 'proxy_title' : 'local_title'),
       if (!cols.contains('date') && !kid) u.req,
       if (u.grp) u.note else if (u.st == 'fail' && u.head.note.isNotEmpty) u.head.note,
+      if (bust) u.pack!.exWhy,
     ].where((s) => s.isNotEmpty).join(' · ');
     return MouseRegion(
       onEnter: (_) => setState(() => hot = true),
@@ -261,7 +297,7 @@ class _LineState extends State<_Line> {
                   Expanded(
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Tooltip(message: u.name, waitDuration: const Duration(milliseconds: 600), excludeFromSemantics: true, child: MidText(u.name, ts(13.5, p.ink, w: FontWeight.w600, h: 1.3))),
-                      if (!kid && sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(11.5, u.st == 'fail' ? stColor('fail', p) : p.soft, h: 1.35)),
+                      if (!kid && sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(11.5, u.st == 'fail' || bust ? stColor('fail', p) : p.soft, h: 1.35)),
                     ]),
                   ),
                   if (u.grp)
@@ -357,7 +393,7 @@ class StatePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = app.pal, i = u.item;
+    final p = app.pal, i = u.item ?? (u.st == 'done' && u.pack?.ex.isNotEmpty == true ? u.pack : null);
     final (text, tone) = i == null ? (tr(stLabel[u.st]!), u.st) : app.stateOf(i);
     final c = switch (tone) { 'gone' => p.soft, 'human' => stColor('down', p), 'refused' => p.light ? const Color(0xFF8A4B9C) : const Color(0xFFD9A3E8), _ => stColor(tone, p) };
     final tip = i == null ? text : app.stateTip(i);
@@ -369,7 +405,7 @@ class StatePill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 9),
         decoration: BoxDecoration(color: c.withValues(alpha: p.light ? .1 : .16), borderRadius: BorderRadius.circular(7)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (i != null && app.audits.contains(i.id) || u.live) ...[SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: c)), const SizedBox(width: 6)],
+          if (i != null && (app.audits.contains(i.id) || i.ex == 'running') || u.live) ...[SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: c)), const SizedBox(width: 6)],
           Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1, style: ts(12, c, w: FontWeight.w700, num: true)))),
         ]),
       ),

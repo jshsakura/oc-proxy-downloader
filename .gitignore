@@ -137,6 +137,7 @@ docker-compose.override.yml
 *.zip
 *.tar.gz
 *.rar
+!backend/tests/data/archives/*.rar
 *.7z
 
 # Large media files

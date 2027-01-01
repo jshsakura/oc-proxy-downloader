@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Bestätigen Sie die Anmeldung auf Ihrem Telefon. Das Konto wird automatisch gespeichert.",
   "terabox_qr_waiting": "Warten auf Scan · läuft in wenigen Minuten ab",
   "terabox_qr_save_hint": "Die QR-Bestätigung speichert das Konto automatisch. Ein Passwort ist nicht nötig.",
-  "terabox_cookie_intro": "Fügen Sie den ndus-Cookie aus einer TeraBox-Browsersitzung ein. Verwenden Sie dies, wenn die QR-Anmeldung nicht funktioniert oder Ihr Konto die Anmeldung über Google oder Apple nutzt."
+  "terabox_cookie_intro": "Fügen Sie den ndus-Cookie aus einer TeraBox-Browsersitzung ein. Verwenden Sie dies, wenn die QR-Anmeldung nicht funktioniert oder Ihr Konto die Anmeldung über Google oder Apple nutzt.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

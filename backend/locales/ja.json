@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "スマートフォンでログインを承認してください。アカウントは自動的に保存されます。",
   "terabox_qr_waiting": "スキャン待機中 · 数分で期限切れになります",
   "terabox_qr_save_hint": "QRで承認するとアカウントが自動的に保存されます。パスワードは不要です。",
-  "terabox_cookie_intro": "TeraBoxのブラウザセッションからndus Cookieを貼り付けてください。QRログインが使えない場合や、GoogleまたはAppleでログインするアカウントの場合に使用します。"
+  "terabox_cookie_intro": "TeraBoxのブラウザセッションからndus Cookieを貼り付けてください。QRログインが使えない場合や、GoogleまたはAppleでログインするアカウントの場合に使用します。",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

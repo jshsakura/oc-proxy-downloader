@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Apruebe el inicio de sesión en su teléfono. La cuenta se guardará automáticamente.",
   "terabox_qr_waiting": "Esperando el escaneo · caduca en unos minutos",
   "terabox_qr_save_hint": "La aprobación por QR guarda la cuenta automáticamente. No hace falta contraseña.",
-  "terabox_cookie_intro": "Pegue la cookie ndus de una sesión de TeraBox en el navegador. Úsela si el inicio de sesión con QR no funciona o su cuenta usa Google o Apple."
+  "terabox_cookie_intro": "Pegue la cookie ndus de una sesión de TeraBox en el navegador. Úsela si el inicio de sesión con QR no funciona o su cuenta usa Google o Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "وافق على تسجيل الدخول من هاتفك. سيتم حفظ الحساب تلقائيًا.",
   "terabox_qr_waiting": "بانتظار المسح · تنتهي الصلاحية خلال بضع دقائق",
   "terabox_qr_save_hint": "تؤدي الموافقة عبر QR إلى حفظ الحساب تلقائيًا. لا حاجة إلى كلمة مرور.",
-  "terabox_cookie_intro": "ألصق كوكي ndus من جلسة متصفح TeraBox. استخدم هذا الخيار إذا لم يعمل تسجيل الدخول عبر QR أو كان حسابك يستخدم تسجيل الدخول عبر Google أو Apple."
+  "terabox_cookie_intro": "ألصق كوكي ndus من جلسة متصفح TeraBox. استخدم هذا الخيار إذا لم يعمل تسجيل الدخول عبر QR أو كان حسابك يستخدم تسجيل الدخول عبر Google أو Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

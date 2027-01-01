@@ -54,7 +54,7 @@ class Desk with WindowListener, TrayListener {
   final _toast = FlutterLocalNotificationsPlugin();
   final _awake = _Awake();
   Timer? _clip, _resize;
-  bool _canToast = false, _busy = false, _told = false, _closing = false;
+  bool _canToast = false, _hasTray = false, _busy = false, _told = false, _closing = false;
   int _noteId = 0, _idle = 0;
   String _menu = '', _tip = '', _bar = '', _seen = '';
 
@@ -67,7 +67,11 @@ class Desk with WindowListener, TrayListener {
       };
 
   void setFlag(String k, bool on) {
-    k == 'autostart' ? _startup.set(on) : writePref(k, on ? '1' : '0');
+    if (k != 'autostart') {
+      writePref(k, on ? '1' : '0');
+    } else if (!_startup.set(on)) {
+      app.say(tr('이 컴퓨터가 자동 시작 설정을 막았습니다.'), 'fail', false);
+    }
     if (k == 'clip') _watchClip();
     app.set(() {});
   }
@@ -84,8 +88,15 @@ class Desk with WindowListener, TrayListener {
   }
 
   Future<void> _start() async {
+    _dropOldUpdates();
+    // 트레이나 알림 서비스가 없는 리눅스에서도 앱은 떠야 합니다.
     try {
       await trayManager.setIcon(Platform.isWindows ? 'assets/tray/icon.ico' : 'assets/tray/icon.png');
+      _hasTray = true;
+    } on Exception catch (e) {
+      logError('tray: $e');
+    }
+    try {
       _canToast = await _toast.initialize(
             settings: const InitializationSettings(
               macOS: DarwinInitializationSettings(requestBadgePermission: false),
@@ -96,8 +107,7 @@ class Desk with WindowListener, TrayListener {
           ) ??
           false;
     } on Exception catch (e) {
-      // 트레이나 알림 서비스가 없는 리눅스에서도 앱은 떠야 합니다.
-      stderr.writeln('desktop integration: $e');
+      logError('notifications: $e');
     }
     // 리눅스는 첫 화면이 그려질 때 창이 저절로 뜨므로 그 뒤에 감춥니다.
     if (_hidden && Platform.isLinux) await windowManager.hide();
@@ -126,22 +136,28 @@ class Desk with WindowListener, TrayListener {
     if (_closing) return;
     if (ask) {
       _closing = true;
-      if (app.working > 0) await show();
-      final ok = await confirmQuit();
-      _closing = false;
-      if (!ok) return;
+      try {
+        if (app.working > 0) await show();
+        if (!await confirmQuit()) return;
+      } finally {
+        _closing = false;
+      }
     }
-    _awake.set(false);
-    await stopEngine();
-    await trayManager.destroy();
-    exit(0);
+    try {
+      await _awake.set(false);
+      await stopEngine();
+      await trayManager.destroy();
+    } finally {
+      exit(0);
+    }
   }
 
   // ---- 창 ----
 
   @override
   void onWindowClose() {
-    if (!flag('tray')) {
+    // 트레이 아이콘이 없으면 감춘 창을 다시 열 길이 없습니다.
+    if (!flag('tray') || !_hasTray) {
       quit();
       return;
     }
@@ -271,7 +287,7 @@ class Desk with WindowListener, TrayListener {
     });
   }
 
-  void _run(List<String> c) => Process.run(c.first, c.sublist(1));
+  void _run(List<String> c) => app.tell(launch(c, '컴퓨터가 요청을 거절했습니다. 직접 꺼 주세요.'));
 
   // ---- 알림 ----
 
@@ -279,22 +295,30 @@ class Desk with WindowListener, TrayListener {
   Future<void> _note(Note n, Item? i) async {
     if (!flag('notify') || n.kind == 'info' || await _watched()) return;
     final cut = n.text.indexOf(': ');
-    await _show(cut < 0 ? 'ocproxy' : n.text.substring(0, cut), cut < 0 ? n.text : n.text.substring(cut + 2), i != null && i.st == 'done' && app.local && i.path.isNotEmpty ? 'file:${i.path}' : 'show');
+    await _show(cut < 0 ? 'ocproxy' : n.text.substring(0, cut), cut < 0 ? n.text : n.text.substring(cut + 2), i != null && i.st == 'done' && app.local && i.place.isNotEmpty ? 'file:${i.place}' : 'show');
   }
 
   Future<void> _show(String title, String body, String payload) async {
     if (!_canToast) return;
-    await _toast.show(
-      id: _noteId++,
-      title: title,
-      body: body,
-      payload: payload,
-      notificationDetails: const NotificationDetails(macOS: DarwinNotificationDetails(), linux: LinuxNotificationDetails(), windows: WindowsNotificationDetails()),
-    );
+    try {
+      await _toast.show(
+        id: _noteId++,
+        title: title,
+        body: body,
+        payload: payload,
+        notificationDetails: const NotificationDetails(macOS: DarwinNotificationDetails(), linux: LinuxNotificationDetails(), windows: WindowsNotificationDetails()),
+      );
+    } on Exception catch (e) {
+      // 알림은 앱 안의 알림함에도 남아 있습니다.
+      logError('notification: $e');
+    }
   }
 
   void _tapped(String payload) {
-    if (payload.startsWith('file:')) return reveal(payload.substring(5));
+    if (payload.startsWith('file:')) {
+      app.tell(reveal(payload.substring(5)));
+      return;
+    }
     show();
     if (payload == 'offer') app.takeOffer();
   }
@@ -360,20 +384,21 @@ class Desk with WindowListener, TrayListener {
 
   /// 새 판의 설치 파일을 받아 확인한 뒤 설치하고 앱을 다시 켭니다.
   Future<void> update() async {
+    if (app.updating != null) return;
     final tag = '${app.ver['latest_version']}', ver = tag.replaceFirst('v', '');
-    if (Platform.isLinux) return openUrl('https://github.com/jshsakura/oc-proxy-downloader/releases/latest');
+    if (Platform.isLinux) return app.tell(openUrl('https://github.com/jshsakura/oc-proxy-downloader/releases/latest'));
     final name = Platform.isWindows ? 'ocproxy-$ver-windows-x64-setup.exe' : 'ocproxy-$ver-macos-arm64.dmg';
     final url = 'https://github.com/jshsakura/oc-proxy-downloader/releases/download/$tag/$name';
     final file = File('${appHome()}${Platform.pathSeparator}update${Platform.pathSeparator}$name');
-    file.parent.createSync(recursive: true);
-    final http = HttpClient();
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
+      file.parent.createSync(recursive: true);
       app.set(() => app.updating = 0);
       final want = await (await _get(http, '$url.sha256')).transform(utf8.decoder).join();
       final res = await _get(http, url);
       final out = file.openWrite();
       var got = 0;
-      await out.addStream(res.map((c) {
+      await out.addStream(res.timeout(const Duration(seconds: 60)).map((c) {
         got += c.length;
         final p = res.contentLength > 0 ? got / res.contentLength : 0.0;
         if (p - (app.updating ?? 0) >= .01) app.set(() => app.updating = p);
@@ -382,7 +407,8 @@ class Desk with WindowListener, TrayListener {
       await out.close();
       final hash = '${await sha256.bind(file.openRead()).first}';
       if (hash != want.trim().split(' ').first.toLowerCase()) throw const HttpException('checksum');
-    } on IOException {
+    } on Exception catch (e) {
+      logError('update: $e');
       app.set(() => app.updating = null);
       return app.say(tr('업데이트를 받지 못했습니다. 잠시 뒤 다시 시도하세요.'), 'fail');
     } finally {
@@ -391,13 +417,29 @@ class Desk with WindowListener, TrayListener {
     app.set(() => app.updating = null);
     if (!await confirmQuit()) return;
     await stopEngine();
-    if (Platform.isWindows) {
-      await Process.start(file.path, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], mode: ProcessStartMode.detached);
-    } else {
-      final bundle = File(Platform.resolvedExecutable).parent.parent.parent.path;
-      await Process.start('/bin/sh', ['-c', _macSwap, 'sh', '$pid', file.path, bundle], mode: ProcessStartMode.detached);
+    try {
+      if (Platform.isWindows) {
+        await Process.start(file.path, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], mode: ProcessStartMode.detached);
+      } else {
+        final bundle = File(Platform.resolvedExecutable).parent.parent.parent.path;
+        await Process.start('/bin/sh', ['-c', _macSwap, 'sh', '$pid', file.path, bundle], mode: ProcessStartMode.detached);
+      }
+    } on ProcessException catch (e) {
+      logError('update: $e');
+      if (app.local) app.useLocal();
+      return app.say(tr('설치 프로그램을 실행하지 못했습니다. 지금 판을 계속 씁니다.'), 'fail');
     }
     await quit(ask: false);
+  }
+
+  /// 설치를 마친 파일은 다시 쓰지 않으므로 지웁니다.
+  void _dropOldUpdates() {
+    final dir = Directory('${appHome()}${Platform.pathSeparator}update');
+    try {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // 설치 프로그램이 아직 끝나지 않았습니다. 다음에 켤 때 지웁니다.
+    }
   }
 
   Future<HttpClientResponse> _get(HttpClient http, String url) async {
@@ -428,9 +470,29 @@ class _Startup {
       ? '${Platform.environment['HOME']}/Library/LaunchAgents/kr.opencourse.ocproxy.plist'
       : '${Platform.environment['XDG_CONFIG_HOME'] ?? '${Platform.environment['HOME']}/.config'}/autostart/ocproxy.desktop');
 
-  late bool enabled = Platform.isWindows ? Process.runSync('reg', ['query', _run, '/v', 'ocproxy']).exitCode == 0 : _file.existsSync();
+  late bool enabled = _read();
 
-  void set(bool on) {
+  bool _read() {
+    try {
+      return Platform.isWindows ? Process.runSync('reg', ['query', _run, '/v', 'ocproxy']).exitCode == 0 : _file.existsSync();
+    } on ProcessException catch (e) {
+      logError('autostart: $e');
+      return false;
+    }
+  }
+
+  /// 바꾼 뒤에 실제로 그렇게 되었는지 다시 읽어 봅니다.
+  bool set(bool on) {
+    try {
+      _write(on);
+    } on IOException catch (e) {
+      logError('autostart: $e');
+    }
+    enabled = _read();
+    return enabled == on;
+  }
+
+  void _write(bool on) {
     if (Platform.isWindows) {
       Process.runSync('reg', on ? ['add', _run, '/v', 'ocproxy', '/t', 'REG_SZ', '/d', '"$_exe" $_hiddenArg', '/f'] : ['delete', _run, '/v', 'ocproxy', '/f']);
     } else if (on) {
@@ -442,7 +504,6 @@ class _Startup {
     } else if (_file.existsSync()) {
       _file.deleteSync();
     }
-    enabled = on;
   }
 }
 
@@ -467,7 +528,7 @@ class _Awake {
       final p = Platform.isMacOS ? await Process.start('caffeinate', ['-i', '-w', '$pid']) : await Process.start('systemd-inhibit', ['--what=sleep', '--who=ocproxy', '--why=Downloading', 'tail', '--pid=$pid', '-f', '/dev/null']);
       _on ? _p = p : p.kill();
     } on ProcessException catch (e) {
-      stderr.writeln('keep awake: $e');
+      logError('keep awake: $e');
     }
   }
 }
@@ -491,8 +552,12 @@ class _DeskFrameState extends State<DeskFrame> {
     final app = widget.app, text = StringBuffer(d.rawText ?? '');
     for (final f in d.files) {
       final file = File(f.path);
-      if (!RegExp(r'\.(txt|url|webloc|html?|csv|md|json|log)$', caseSensitive: false).hasMatch(f.path) || !file.existsSync() || file.lengthSync() > 5 << 20) continue;
-      text.write(' ${utf8.decode(file.readAsBytesSync(), allowMalformed: true)}');
+      try {
+        if (!RegExp(r'\.(txt|url|webloc|html?|csv|md|json|log)$', caseSensitive: false).hasMatch(f.path) || !file.existsSync() || file.lengthSync() > 5 << 20) continue;
+        text.write(' ${utf8.decode(file.readAsBytesSync(), allowMalformed: true)}');
+      } on FileSystemException catch (e) {
+        logError('drop: $e');
+      }
     }
     if (!app.logged || !app.ready) return;
     final links = app.findLinks('$text');

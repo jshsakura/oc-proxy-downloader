@@ -5,6 +5,7 @@ Common download utility functions
 
 from core import cancel_signal
 from core import db_async
+from core.background import spawn
 from core import live_progress
 import asyncio
 import errno
@@ -123,6 +124,10 @@ DISK_FULL = "디스크 용량이 부족합니다"
 _DISK_FULL_ERRNOS = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
 
 
+def is_disk_full(error) -> bool:
+    return isinstance(error, OSError) and error.errno in _DISK_FULL_ERRNOS
+
+
 def assert_room_for(file_path, total_size):
     """Refuse a transfer that cannot fit, before it fills the disk."""
     if not total_size:
@@ -239,7 +244,7 @@ async def download_file_content(response, file_path, initial_size, total_size, r
                         downloaded += len(chunk)
                     except OSError as write_error:
                         # Detect file-write errors such as disk space exhaustion
-                        if write_error.errno in _DISK_FULL_ERRNOS:
+                        if is_disk_full(write_error):
                             print(f"[ERROR] 디스크 용량 부족: {write_error}")
 
                             # Stop all pending downloads
@@ -267,7 +272,7 @@ async def download_file_content(response, file_path, initial_size, total_size, r
                                     loop = asyncio.get_event_loop()
                                     if loop.is_running():
                                         for download in pending_downloads:
-                                            loop.create_task(sse_manager.broadcast_message("status_update", {
+                                            spawn(sse_manager.broadcast_message("status_update", {
                                                 "id": download.id,
                                                 "status": "stopped",
                                                 "message": "디스크 용량 부족으로 인한 자동 정지"
@@ -309,7 +314,7 @@ async def download_file_content(response, file_path, initial_size, total_size, r
 
                             loop = asyncio.get_event_loop()
                             if loop.is_running():
-                                loop.create_task(sse_manager.broadcast_message("status_update", {
+                                spawn(sse_manager.broadcast_message("status_update", {
                                     "id": req.id,
                                     "status": "stopped",
                                     "progress": round((downloaded / total_size * 100), 1) if total_size > 0 else 0,
@@ -446,7 +451,7 @@ async def send_progress_update(downloaded, total_size, last_update_size, req, db
 
         loop = asyncio.get_event_loop()
         if loop.is_running():
-            loop.create_task(sse_manager.broadcast_message("status_update", sse_data))
+            spawn(sse_manager.broadcast_message("status_update", sse_data))
     except Exception as sse_error:
         print(f"[WARNING] SSE 진행률 전송 실패: {sse_error}")
     

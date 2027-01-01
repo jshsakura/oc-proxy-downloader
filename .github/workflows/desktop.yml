@@ -5,7 +5,7 @@ name: Desktop app (Windows, macOS, Linux)
 on:
   push:
     branches: ["feat/desktop-app"]
-    paths: ["client/**", "backend/**", "standalone/engine.spec", "standalone/installer.iss", "standalone/desktop_smoke.py", ".github/workflows/desktop.yml"]
+    paths: ["client/**", "backend/**", "standalone/engine.spec", "standalone/installer.iss", "standalone/desktop_smoke.py", "standalone/fetch_7zip.py", ".github/workflows/desktop.yml"]
   workflow_dispatch:
   # release.yml 이 태그를 넘겨 부른다. 산출물은 릴리스에 붙는다.
   workflow_call:
@@ -69,6 +69,13 @@ jobs:
       - name: Install engine dependencies
         run: pip install -r backend/requirements.txt pyinstaller pytest pytest-asyncio
 
+      # 앱이 압축을 풀 때 쓰는 프로그램이다. 시험도 이것으로 실제 압축을 푼다.
+      - name: Fetch 7-Zip
+        working-directory: standalone
+        run: |
+          python fetch_7zip.py 7zip
+          echo "OC_7ZIP_DIR=$(python -c "import os; print(os.path.abspath('7zip'))")" >> "$GITHUB_ENV"
+
       # 릴리스 작업도 윈도우에서 전체 테스트를 돌린다. 합치기 전에 여기서 먼저 걸러야 한다.
       # test_frontend_cache 는 빌드한 웹 화면이 있어야 돌아서 release.yml 만 돌린다.
       - name: Engine tests
@@ -87,6 +94,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze
+          flutter test
           flutter build ${{ matrix.target }} --release --build-name "$VERSION"
 
       - name: Put the engine inside the app

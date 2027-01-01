@@ -177,10 +177,11 @@ async def test_streaming_decrypt_roundtrip(tmp_path):
     )
     dest = tmp_path / "out.bin"
     progress = []
-    written = await mh.download_mega_file(
-        _FakeSession(encrypted), info, str(dest),
-        progress_cb=lambda d, t: progress.append((d, t)),
-    )
+
+    async def on_progress(done, total):
+        progress.append((done, total))
+
+    written = await mh.MegaTransfer(info, str(dest)).run(_FakeSession(encrypted), on_progress)
 
     assert written == len(plaintext)
     assert dest.read_bytes() == plaintext          # CTR decrypt is correct
@@ -197,11 +198,8 @@ async def test_streaming_decrypt_cancel(tmp_path):
         aes_key=aes_key, iv=iv, meta_mac=(0, 0),
     )
     with pytest.raises(__import__("asyncio").CancelledError):
-        await mh.download_mega_file(
-            _FakeSession(_encrypt_ctr(plaintext, aes_key, iv)),
-            info, str(tmp_path / "c.bin"),
-            is_cancelled=lambda: True,
-        )
+        await mh.MegaTransfer(info, str(tmp_path / "c.bin")).run(
+            _FakeSession(_encrypt_ctr(plaintext, aes_key, iv)), is_cancelled=lambda: True)
 
 
 class TestErrorClassification:
@@ -239,7 +237,7 @@ async def test_full_length_file_with_wrong_mac_is_not_a_success(tmp_path):
     info = mh.MegaFileInfo('https://example.test/file', len(data), 'bad.nsp', key, iv, (0, 0))
     dest = tmp_path / 'bad.nsp.part'
     with pytest.raises(IOError, match='무결성'):
-        await mh.download_mega_file(_FakeSession(_encrypt_ctr(data, key, iv)), info, str(dest))
+        await mh.MegaTransfer(info, str(dest)).run(_FakeSession(_encrypt_ctr(data, key, iv)))
     assert dest.read_bytes() == data
 
 

@@ -2,6 +2,7 @@
 import os
 import threading
 import queue
+import tempfile
 import httpx
 import asyncio
 from pathlib import Path
@@ -10,7 +11,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from core import fichier_auth, terabox_login
-from core.config import (CONFIG_DIR, get_config, save_config, get_download_path, get_default_download_path,
+from core.config import (CONFIG_DIR, get_config, save_config, get_download_path, get_default_download_path, resolve_download_path,
                          IS_STANDALONE, mask_secrets, restore_masked_secrets,
                          get_or_create_api_token, regenerate_api_token)
 from core.db import get_db
@@ -104,6 +105,18 @@ def regenerate_api_token_endpoint(request: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def refuse_unusable_folder(folder: str) -> None:
+    """Say so now rather than failing every download that follows."""
+    try:
+        path = resolve_download_path(folder)
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=path):
+            pass
+    except OSError as error:
+        print(f"[WARNING] 쓸 수 없는 저장 위치: {error}")
+        raise HTTPException(status_code=400, detail="저장 위치에 쓸 수 없습니다. 폴더와 권한을 확인하세요.")
+
+
 @router.post("/settings")
 def update_settings_endpoint(settings: dict, request: Request):
     """Update settings"""
@@ -124,7 +137,11 @@ def update_settings_endpoint(settings: dict, request: Request):
         print(f"[LOG] Updating settings: {list(settings)}")
 
         # Save the settings
-        save_config(settings)
+        wanted = (settings.get("download_path") or "").strip()
+        if wanted and wanted != stored.get("download_path") and not os.environ.get("DOWNLOAD_PATH"):
+            refuse_unusable_folder(wanted)
+        if not save_config(settings):
+            raise HTTPException(status_code=500, detail="설정 파일에 쓸 수 없어 저장하지 못했습니다.")
 
         # Apply concurrency changes to new downloads without a restart.
         download_core.refresh_concurrency_settings()
@@ -133,6 +150,8 @@ def update_settings_endpoint(settings: dict, request: Request):
 
         return {"success": True, "message": "설정이 저장되었습니다."}
 
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[ERROR] Update settings failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))

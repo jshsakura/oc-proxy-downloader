@@ -93,9 +93,49 @@ class Item {
   final int id;
   String name = '', host = '', route = 'local', st = 'wait', raw = 'pending', size = '', note = '', url = '', origin = '', path = '', asked = '', ended = '', kind = '';
   double p = 0, v = 0;
-  int total = 0, got = 0, tries = 0, wait = 0;
+  int total = 0, got = 0, tries = 0, _wait = 0;
+  int get wait => _wait;
+  set wait(int v) {
+    _wait = v;
+    rev++;
+  }
+
+  /// 값이 바뀔 때마다 커집니다. 목록은 이 수가 그대로인 줄을 다시 만들지 않습니다.
+  int rev = 0;
+  Unit? _unit;
+  int _unitRev = -1;
+
+  /// 나뉜 압축 파일이 함께 쓰는 이름입니다. 조각이 아니면 null 입니다.
+  String? _stem;
+  String _stemOf = '';
+  String? get stem {
+    if (_stemOf != name) {
+      _stemOf = name;
+      _stem = _part.firstMatch(name)?.group(1)!.replaceAll(RegExp(r'[._ -]$'), '');
+    }
+    return _stem;
+  }
   int? queue;
   String retryAt = '', action = '', quotaAt = '', stall = '';
+
+  /// 압축 풀기의 상태(waiting, queued, running, done, failed)와 실패한 까닭, 푼 것의 위치입니다.
+  String ex = '', exNote = '', exPath = '';
+  int exPct = 0;
+  bool get unpacking => ex == 'queued' || ex == 'running';
+  bool get exPw => ex == 'failed' && exNote == 'password';
+  bool get archive => st == 'done' && _archive.hasMatch(path);
+
+  /// 다 받은 뒤에 열어 볼 곳입니다. 압축을 풀었으면 푼 것을 가리킵니다.
+  String get place => ex == 'done' && exPath.isNotEmpty ? exPath : path;
+  String get exText => switch (ex) {
+        'waiting' => tr('남은 조각 기다리는 중'),
+        'queued' => tr('압축 풀기 대기'),
+        'running' => '${tr('압축 푸는 중')}${exPct > 0 ? ' $exPct%' : ''}',
+        'done' => tr('압축 풀림'),
+        'failed' => tr(exPw ? '압축 비밀번호 필요' : '압축 풀기 실패'),
+        _ => '',
+      };
+  String get exWhy => tr(_exWhy[exNote] ?? '압축 파일을 풀지 못했습니다.');
 
   /// 자동 재시도가 잡혀 있는지 봅니다. 줄을 서서 기다리는 것도 들어갑니다.
   bool get retrying => (raw == 'failed' || raw == 'pending') && secondsTo(retryAt) > 0;
@@ -103,6 +143,7 @@ class Item {
 
   /// 서버가 보낸 값 가운데 들어 있는 것만 덮어씁니다. 실시간 이벤트는 일부 값만 보냅니다.
   void apply(Map<String, dynamic> j) {
+    rev++;
     String? s(String k) => j[k] == null ? null : '${j[k]}';
     name = s('filename') ?? s('file_name') ?? name;
     host = s('hoster') ?? host;
@@ -123,6 +164,13 @@ class Item {
     url = s('url') ?? url;
     origin = s('original_url') ?? origin;
     path = s('save_path') ?? path;
+    if (j.containsKey('extract_state')) {
+      if (ex != 'running') exPct = 0;
+      ex = s('extract_state') ?? '';
+      if (j['extract_progress'] is num) exPct = (j['extract_progress'] as num).toInt();
+      if (j.containsKey('extract_note')) exNote = s('extract_note') ?? '';
+      if (j.containsKey('extract_path')) exPath = s('extract_path') ?? '';
+    }
     asked = s('requested_at') ?? s('created_at') ?? asked;
     ended = s('finished_at') ?? ended;
     kind = s('failure_kind') ?? kind;
@@ -147,6 +195,7 @@ class Item {
   String get hint {
     if (st == 'fail') return '$note${retryAt.length > 15 ? ' · ${tr('자동 재시도')} ${retryAt.substring(11, 16)}${tries > 0 ? ' (${tr('{n}회 시도', {'n': tries})})' : ''}' : ''}';
     if (stall.isNotEmpty) return stallText;
+    if (st == 'done') return exText;
     if (st == 'wait' && wait > 0) return tr('{t} 후 시작', {'t': mmss(wait)});
     if (st == 'wait' && queue != null && queue! > 1) return tr('순서 대기 {n}번째', {'n': queue!});
     return '';
@@ -164,6 +213,9 @@ class Unit {
   Item get head => item ?? kids.first;
   String get req => head.req;
   List<Item> get all => item == null ? kids : [item!];
+
+  /// 압축을 풀 때 대표가 되는 파일입니다. 압축이 아니거나 덜 받았으면 null 입니다.
+  Item? get pack => all.where((i) => i.ex.isNotEmpty).firstOrNull ?? (st == 'done' ? all.where((i) => i.archive).firstOrNull : null);
 }
 
 class Px {
@@ -184,6 +236,15 @@ class Note {
   final String kind, text, at;
 }
 
+final _archive = RegExp(r'\.(zip|rar|7z|r\d\d|z\d\d|(7z|zip|rar)\.\d{3})$', caseSensitive: false);
+const _exWhy = {
+  'password': '비밀번호가 걸린 압축입니다. 맞는 비밀번호를 넣어 주세요.',
+  'missing_volume': '분할 압축의 조각이 모자랍니다. 빠진 조각을 받은 뒤 다시 푸세요.',
+  'no_space': '압축을 풀 자리가 모자랍니다. 디스크를 비운 뒤 다시 푸세요.',
+  'damaged': '압축 파일이 손상되었습니다. 파일을 다시 받아 주세요.',
+  'write_failed': '저장 위치에 쓰지 못했습니다. 폴더 권한을 확인하세요.',
+  'no_tool': '이 서버에는 압축을 푸는 프로그램(7-Zip)이 없습니다.',
+};
 final _part = RegExp(r'^(.*?)[._ -]?(?:part\d+\.rar|7z\.\d+|z\d+|r\d+)$', caseSensitive: false);
 
 String hostOf(String url) {
@@ -204,6 +265,13 @@ final _link = RegExp(r'https?://[^\s"<>\\|^`{}]+', caseSensitive: false);
 class ApiError implements Exception {
   ApiError(this.text);
   final String text;
+  @override
+  String toString() => text;
+}
+
+/// 서버가 오류로 답한 것이 아니라 서버에 닿지 못했습니다.
+class Offline extends ApiError {
+  Offline(super.text);
 }
 
 /// 앱의 상태입니다. 서버의 /api 와 실시간 이벤트(/api/events)에서 자료를 받습니다.
@@ -334,12 +402,15 @@ class App extends ChangeNotifier {
       return (t(g?.$1 ?? 'download_failed'), g?.$2 ?? 'fail');
     }
     if (i.st == 'wait' && (i.queue ?? 0) > 1) return (t('download_queue_position', {'n': i.queue}), 'wait');
+    if (i.st == 'done' && i.ex.isNotEmpty) return (i.exText, switch (i.ex) { 'running' => 'down', 'done' => 'done', 'failed' => i.exPw ? 'human' : 'fail', _ => 'wait' });
     return (t('download_${i.raw}'), i.st);
   }
 
   /// 상태에 마우스를 올렸을 때 나오는 자세한 설명입니다.
   String stateTip(Item i) {
     final again = i.retrying;
+    if (i.st == 'done' && i.ex == 'failed') return i.exWhy;
+    if (i.st == 'done' && i.ex == 'done') return '${i.exText}\n${i.exPath}';
     if (again && (i.queue ?? 0) > 1) return t('queue_position_tooltip');
     return [
       if (i.note.isNotEmpty) i.note else stateOf(i).$1,
@@ -363,9 +434,15 @@ class App extends ChangeNotifier {
   /// 설치형이 시스템 알림을 띄우려고 듣습니다.
   void Function(Note, Item?)? onNote;
 
-  /// 받는 중이거나 곧 받을 파일의 수입니다. 자동 재시도를 기다리는 것도 셉니다.
-  int get working => _items.values.where((i) => const ['down', 'parse', 'wait'].contains(i.st) || i.retryAt.isNotEmpty).length;
+  /// 받는 중이거나 곧 받을 파일의 수입니다. 자동 재시도를 기다리는 것과 압축을 푸는 것도 셉니다.
+  int get working => _items.values.where((i) => const ['down', 'parse', 'wait'].contains(i.st) || i.retryAt.isNotEmpty || i.unpacking).length;
   int get failed => _items.values.where((i) => i.st == 'fail').length;
+
+  /// 옛 서버에는 압축 풀기가 없습니다.
+  bool get canUnpack => cfg.containsKey('auto_extract');
+
+  void unpack(Item i, [String password = '']) => run(() => call('POST', '/api/downloads/${i.id}/extract', {'password': password}));
+  void stopUnpack(Item i) => run(() => call('POST', '/api/downloads/${i.id}/extract/cancel'), ok: tr('압축 풀기를 취소했습니다.'));
 
   bool get hasLimit => cfg.containsKey('speed_limit_mb');
   int get limit => (cfg['speed_limit_mb'] as num?)?.round() ?? 0;
@@ -499,12 +576,38 @@ class App extends ChangeNotifier {
     return s;
   }
 
+  /// 엔진이 잇달아 대답하지 않은 횟수입니다.
+  int _mute = 0;
+
+  /// 서버를 부릅니다. 어떤 까닭으로 실패하든 사용자에게 보일 글이 든 [ApiError] 를 던집니다.
   Future<dynamic> call(String method, String path, [Object? body]) async {
+    try {
+      // 링크 확인처럼 오래 걸리는 일은 모두 GET 이 아닌 요청입니다.
+      final j = await _call(method, path, body).timeout(Duration(seconds: method == 'GET' ? 30 : 180));
+      _mute = 0;
+      return j;
+    } on TimeoutException {
+      // 엔진이 살아 있는데 90초 넘게 대답하지 않으면 멈춘 것이므로 끝내고 다시 켭니다.
+      if (local && method == 'GET' && ++_mute >= 3) killEngine();
+      throw Offline(tr('서버가 대답하지 않습니다.'));
+    } on FormatException {
+      throw ApiError(tr('서버의 답을 읽지 못했습니다.'));
+    } on ApiError {
+      _mute = 0;
+      rethrow;
+    } on Exception catch (e) {
+      // 연결 거부, 이름 찾기 실패, 인증서 오류가 모두 여기로 옵니다.
+      if (e is! http.ClientException) logError('$path: $e');
+      throw Offline(tr('서버에 연결할 수 없습니다.'));
+    }
+  }
+
+  Future<dynamic> _call(String method, String path, Object? body) async {
     final req = http.Request(method, Uri.parse('$base$path'))
       ..headers.addAll({'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'});
     if (body != null) req.body = jsonEncode(body);
     final res = await req.send();
-    final txt = await res.stream.bytesToString();
+    final txt = utf8.decode(await res.stream.toBytes(), allowMalformed: true);
     final j = txt.isEmpty || !(res.headers['content-type'] ?? '').contains('json') ? null : jsonDecode(txt);
     if (res.statusCode == 401 && !path.startsWith('/api/auth/login')) {
       token = null;
@@ -526,11 +629,17 @@ class App extends ChangeNotifier {
       return true;
     } on ApiError catch (e) {
       say(e.text, 'fail', false);
-      return false;
-    } on http.ClientException {
-      say(tr('서버에 연결할 수 없습니다.'), 'fail', false);
-      return false;
+    } catch (e, s) {
+      logError(e, s);
+      say(tr('예상하지 못한 오류가 났습니다. 다시 시도해 주세요.'), 'fail', false);
     }
+    return false;
+  }
+
+  /// 파일이나 브라우저를 여는 일이 되지 않으면 까닭을 알립니다.
+  Future<void> tell(Future<String?> work) async {
+    final why = await work;
+    if (why != null) say(tr(why), 'fail', false);
   }
 
   /// 서버 주소를 확인하고 저장합니다. ocproxy 서버가 아니면 까닭을 돌려줍니다.
@@ -545,7 +654,8 @@ class App extends ChangeNotifier {
       final res = await http.get(Uri.parse('$origin/api/auth/status')).timeout(const Duration(seconds: 8));
       final json = (res.headers['content-type'] ?? '').contains('json') ? jsonDecode(res.body) : null;
       if (json is! Map || json['authentication_enabled'] == null) return tr('이 주소는 ocproxy 서버가 아닙니다. 로그인 페이지가 앞을 막는 주소도 쓸 수 없습니다.');
-    } on Exception {
+    } on Exception catch (e) {
+      logError('$origin: $e');
       // 주소 오류, 시간 초과, 인증서 오류를 모두 연결 실패로 알립니다.
       return tr('서버에 연결할 수 없습니다.');
     }
@@ -592,16 +702,35 @@ class App extends ChangeNotifier {
     boot();
   }
 
+  final _deaths = <DateTime>[];
+
+  /// 엔진이 죽으면 바로 다시 켭니다. 받던 파일은 엔진이 켜지면서 이어받습니다.
+  /// 5분 안에 네 번째로 죽으면 켜도 또 죽는 것이므로 멈추고 알립니다.
   void _engineDied() {
-    _drop();
+    final now = DateTime.now();
+    _deaths.removeWhere((t) => now.difference(t) > const Duration(minutes: 5));
+    _deaths.add(now);
+    _mute = 0;
+    _sub?.cancel();
+    _timer?.cancel();
+    token = null;
     base = '';
-    local = false;
-    bootError = tr('다운로드 엔진이 멈췄습니다.');
-    ready = true;
+    local = online = false;
+    if (_deaths.length > 3) {
+      _deaths.clear();
+      bootError = tr('다운로드 엔진이 자꾸 멈춥니다. 기록을 확인한 뒤 다시 켜 보세요.');
+      ready = true;
+      return notifyListeners();
+    }
+    ready = false;
     notifyListeners();
+    boot().then((_) {
+      if (local && bootError.isEmpty) say(tr('다운로드 엔진이 멈춰서 다시 켰습니다. 받던 파일은 이어받습니다.'));
+    });
   }
 
   void _drop() {
+    _again10?.cancel();
     logout();
     _items.clear();
     log.clear();
@@ -610,42 +739,48 @@ class App extends ChangeNotifier {
     bootError = '';
   }
 
+  Timer? _again10;
+
   Future<void> boot() async {
-    if (base.isEmpty) {
-      uiKo = lang == 'ko';
-      if (!hasEngine || picking) {
-        ready = true;
-        return Future.microtask(notifyListeners);
-      }
-      try {
-        final e = await startEngine(_engineDied);
-        base = e.url;
-        local = true;
-        token = '${(await call('POST', '/api/auth/login', {'username': 'local', 'password': e.password}))['access_token']}';
-      } on EngineError catch (e) {
-        bootError = tr(e.text);
-        ready = true;
-        return notifyListeners();
-      }
-    }
+    _again10?.cancel();
+    final from = base;
     try {
-      final a = await call('GET', '/api/auth/status');
-      authOn = a['authentication_enabled'] == true;
-      langs = [for (final l in (await call('GET', '/api/locales'))['languages'] as List) ('${l['code']}', '${l['name']}')];
-      await loadLang(lang);
-      if (authOn) {
-        logged = token != null;
-        if (logged) await loadUser();
-      }
-      if (logged) await start();
-      bootError = '';
+      await _boot();
+    } on Offline catch (e) {
+      // 컴퓨터를 켤 때 함께 켜지면 네트워크가 늦게 붙습니다. 10초마다 조용히 다시 해 봅니다.
+      if (from.isNotEmpty) _again10 = Timer(const Duration(seconds: 10), boot);
+      bootError = '${e.text}${base.isEmpty || local ? '' : ' ($base)'}';
     } on ApiError catch (e) {
       if (logged) bootError = e.text;
-    } on http.ClientException {
-      bootError = '${tr('서버에 연결할 수 없습니다.')} ($base)';
+    } on EngineError catch (e) {
+      bootError = tr(e.text);
+    } catch (e, s) {
+      logError(e, s);
+      bootError = tr('서버의 답을 읽지 못했습니다.');
     }
     ready = true;
     notifyListeners();
+  }
+
+  Future<void> _boot() async {
+    if (base.isEmpty) {
+      uiKo = lang == 'ko';
+      if (!hasEngine || picking) return Future.microtask(() {});
+      final e = await startEngine(_engineDied);
+      base = e.url;
+      local = true;
+      token = '${(await call('POST', '/api/auth/login', {'username': 'local', 'password': e.password}))['access_token']}';
+    }
+    final a = await call('GET', '/api/auth/status');
+    authOn = a['authentication_enabled'] == true;
+    langs = [for (final l in (await call('GET', '/api/locales'))['languages'] as List) ('${l['code']}', '${l['name']}')];
+    await loadLang(lang);
+    if (authOn) {
+      logged = token != null;
+      if (logged) await loadUser();
+    }
+    if (logged) await start();
+    bootError = '';
   }
 
   Future<void> loadUser() async => user = '${(await call('GET', '/api/auth/verify'))['user']['username'] ?? ''}';
@@ -688,7 +823,7 @@ class App extends ChangeNotifier {
     await Future.wait([loadLists(), loadProxy(), loadSide()]);
     if (installed) await _loadDomains();
     _sub?.cancel();
-    _sub = events('$base/api/events${token == null ? '' : '?token=${Uri.encodeComponent(token!)}'}').listen(_onEvent);
+    _sub = events('$base/api/events${token == null ? '' : '?token=${Uri.encodeComponent(token!)}'}').listen(onEvent);
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
@@ -714,7 +849,7 @@ class App extends ChangeNotifier {
     for (final i in _items.values) {
       if (i.wait > 0) i.wait--;
     }
-    if (++_n % 5 == 0) loadSide();
+    if (++_n % 5 == 0 && !_sideBusy) loadSide();
     if (_n % 20 == 0) _quiet(loadLists);
     notifyListeners();
   }
@@ -759,8 +894,8 @@ class App extends ChangeNotifier {
       await f();
     } on ApiError {
       online = false;
-    } on http.ClientException {
-      online = false;
+    } catch (e, s) {
+      logError(e, s);
     }
   }
 
@@ -789,18 +924,17 @@ class App extends ChangeNotifier {
     _netLast = (recv: recv, sent: sent, at: now);
   }
 
+  bool _sideBusy = false;
   Future<void> loadSide() async {
-    try {
+    _sideBusy = true;
+    await _quiet(() async {
       px = await call('GET', '/api/proxy-status') as Map<String, dynamic>;
       sys = await call('GET', '/api/system/stats') as Map<String, dynamic>;
       _netTick();
       if (ver.isEmpty) ver = await call('GET', '/api/version') as Map<String, dynamic>;
       online = true;
-    } on ApiError {
-      online = false;
-    } on http.ClientException {
-      online = false;
-    }
+    });
+    _sideBusy = false;
   }
 
   Future<void> loadStats() => run(() async {
@@ -822,7 +956,16 @@ class App extends ChangeNotifier {
     _reload = Timer(const Duration(milliseconds: 350), () => _quiet(loadLists));
   }
 
-  void _onEvent(String raw) {
+  /// 한 건이 잘못되어도 다음 이벤트는 계속 받습니다.
+  void onEvent(String raw) {
+    try {
+      _event(raw);
+    } catch (e, s) {
+      logError(e, s);
+    }
+  }
+
+  void _event(String raw) {
     final m = jsonDecode(raw) as Map<String, dynamic>;
     final type = '${m['type']}', d = m['data'];
     switch (type) {
@@ -835,6 +978,13 @@ class App extends ChangeNotifier {
       case 'filename_update' || 'file_info_updated' || 'download_updated' || 'proxy_toggled':
         final id = int.tryParse('${d['id']}');
         if (id != null && _items[id] != null) _items[id]!.apply(d as Map<String, dynamic>);
+      case 'extract_update':
+        final it = _items[int.tryParse('${d['id']}')], was = it?.ex;
+        it?.apply(d as Map<String, dynamic>);
+        if (it != null && it.ex != was) {
+          if (it.ex == 'done') say('${tr('압축 풀기 완료')}: ${nameOf(it)}', 'ok', true, it);
+          if (it.ex == 'failed') say('${it.exText}: ${nameOf(it)}', 'fail', true, it);
+        }
       case 'waiting':
         final id = int.tryParse('${d['id']}');
         if (id != null) _items[id]?.wait = (d['remaining'] as num).toInt();
@@ -845,7 +995,7 @@ class App extends ChangeNotifier {
         if (d['failed'] is num) px['fail_count'] = d['failed'];
       case 'proxy_success' || 'proxy_failed' || 'proxy_reset':
         trying = null;
-        loadProxy();
+        _quiet(loadProxy);
       case 'audit_progress':
         final done = (d['done'] ?? d['processed'] ?? 0) as num, total = (d['total'] ?? 0) as num;
         final counts = (d['counts'] as Map?) ?? d as Map, item = d['item'];
@@ -927,16 +1077,31 @@ class App extends ChangeNotifier {
     ..v = i.v
     ..item = i;
 
+  /// 지난번에 만든 묶음과 그때 조각들의 상태입니다.
+  final _groups = <String, (int, Unit)>{};
+  Map<String, dynamic>? _unitsWords;
+
   List<Unit> _group() {
+    if (!identical(_unitsWords, words)) {
+      // 줄에 든 문구가 바뀌므로 모두 다시 만듭니다.
+      _unitsWords = words;
+      _groups.clear();
+      for (final i in _items.values) {
+        i._unitRev = -1;
+      }
+    }
     final g = <String, Unit>{};
     final out = <Unit>[];
     for (final i in items) {
-      final m = _part.firstMatch(i.name);
-      if (m == null) {
-        out.add(single(i));
+      final k = i.stem;
+      if (k == null) {
+        if (i._unitRev != i.rev) {
+          i._unit = single(i);
+          i._unitRev = i.rev;
+        }
+        out.add(i._unit!);
         continue;
       }
-      final k = m.group(1)!.replaceAll(RegExp(r'[._ -]$'), '');
       final u = g.putIfAbsent(k, () {
         final n = Unit()
           ..id = 'g-$k'
@@ -948,7 +1113,16 @@ class App extends ChangeNotifier {
       });
       u.kids.add(i);
     }
-    for (final u in out.where((u) => u.grp)) {
+    _groups.removeWhere((k, _) => !g.containsKey(k));
+    for (var n = 0; n < out.length; n++) {
+      final u = out[n];
+      if (!u.grp) continue;
+      final sign = Object.hashAll([for (final i in u.kids) ...[i.id, i.rev]]), old = _groups[u.name];
+      if (old != null && old.$1 == sign) {
+        out[n] = old.$2;
+        continue;
+      }
+      _groups[u.name] = (sign, u);
       u.kids.sort((a, b) => a.name.compareTo(b.name));
       bool has(String s) => u.kids.any((i) => i.st == s);
       u.st = has('down') ? 'down' : has('parse') ? 'parse' : has('fail') ? 'fail' : has('wait') ? 'wait' : has('stop') ? 'stop' : 'done';
@@ -957,7 +1131,8 @@ class App extends ChangeNotifier {
       u.v = u.kids.fold(0.0, (a, i) => a + i.v);
       final dn = u.kids.where((i) => i.st == 'done').length;
       u.size = tot > 0 ? fmtSize(tot) : '';
-      u.note = tr('분할 {n}개 · {d}/{n} 완료', {'n': u.kids.length, 'd': dn});
+      final ex = u.pack?.exText ?? '';
+      u.note = '${tr('분할 {n}개 · {d}/{n} 완료', {'n': u.kids.length, 'd': dn})}${ex.isEmpty ? '' : ' · $ex'}';
     }
     return out;
   }
@@ -1179,6 +1354,7 @@ class App extends ChangeNotifier {
     _toastT?.cancel();
     _afterT?.cancel();
     _reload?.cancel();
+    _again10?.cancel();
     _sub?.cancel();
     urlC.dispose();
     pwC.dispose();

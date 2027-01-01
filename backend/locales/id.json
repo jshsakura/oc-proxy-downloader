@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Setujui proses masuk di ponsel Anda. Akun akan disimpan secara otomatis.",
   "terabox_qr_waiting": "Menunggu pemindaian · kedaluwarsa dalam beberapa menit",
   "terabox_qr_save_hint": "Persetujuan QR menyimpan akun secara otomatis. Kata sandi tidak diperlukan.",
-  "terabox_cookie_intro": "Tempel cookie ndus dari sesi browser TeraBox. Gunakan ini jika masuk dengan QR tidak berhasil atau akun Anda memakai login Google atau Apple."
+  "terabox_cookie_intro": "Tempel cookie ndus dari sesi browser TeraBox. Gunakan ini jika masuk dengan QR tidak berhasil atau akun Anda memakai login Google atau Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

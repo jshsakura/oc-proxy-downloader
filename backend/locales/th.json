@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "อนุมัติการลงชื่อเข้าใช้บนโทรศัพท์ของคุณ บัญชีจะถูกบันทึกโดยอัตโนมัติ",
   "terabox_qr_waiting": "กำลังรอการสแกน · หมดอายุภายในไม่กี่นาที",
   "terabox_qr_save_hint": "การอนุมัติด้วย QR จะบันทึกบัญชีโดยอัตโนมัติ ไม่ต้องใช้รหัสผ่าน",
-  "terabox_cookie_intro": "วางคุกกี้ ndus จากเซสชันเบราว์เซอร์ของ TeraBox ใช้วิธีนี้หากการลงชื่อเข้าใช้ด้วย QR ไม่ได้ผล หรือบัญชีของคุณลงชื่อเข้าใช้ผ่าน Google หรือ Apple"
+  "terabox_cookie_intro": "วางคุกกี้ ndus จากเซสชันเบราว์เซอร์ของ TeraBox ใช้วิธีนี้หากการลงชื่อเข้าใช้ด้วย QR ไม่ได้ผล หรือบัญชีของคุณลงชื่อเข้าใช้ผ่าน Google หรือ Apple",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

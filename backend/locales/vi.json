@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Hãy phê duyệt đăng nhập trên điện thoại của bạn. Tài khoản sẽ được lưu tự động.",
   "terabox_qr_waiting": "Đang chờ quét · hết hạn sau vài phút",
   "terabox_qr_save_hint": "Phê duyệt bằng QR sẽ tự động lưu tài khoản. Không cần mật khẩu.",
-  "terabox_cookie_intro": "Dán cookie ndus từ một phiên trình duyệt TeraBox. Hãy dùng cách này nếu đăng nhập bằng QR không hoạt động hoặc tài khoản của bạn đăng nhập bằng Google hoặc Apple."
+  "terabox_cookie_intro": "Dán cookie ndus từ một phiên trình duyệt TeraBox. Hãy dùng cách này nếu đăng nhập bằng QR không hoạt động hoặc tài khoản của bạn đăng nhập bằng Google hoặc Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

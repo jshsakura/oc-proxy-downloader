@@ -15,9 +15,11 @@ import datetime
 import json
 import re
 import traceback
+from contextlib import aclosing
+from contextvars import ContextVar
 from http.cookies import SimpleCookie
 from pathlib import Path
-from typing import Optional, Dict, Any, AsyncGenerator, List, Tuple
+from typing import Optional, Callable, Dict, Any, AsyncGenerator, List, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -25,13 +27,16 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from .models import DownloadRequest, HostAdmissionState, StatusEnum
 from .config import get_download_path, get_config
 from .db import SessionLocal
+from services.extract_service import extract_service
 from services.sse_manager import sse_manager
 from services.notification_service import send_telegram_start_notification, send_telegram_notification
 from services.ouo_unwrap_service import is_ouo_url, unwrap_if_ouo
 from utils.file_helpers import (
-    PART_SUFFIX, assert_room_for, download_file_content, ensure_own_part, finish_part, generate_file_path, release_parts,
+    DISK_FULL, PART_SUFFIX, assert_room_for, download_file_content, ensure_own_part, finish_part, generate_file_path,
+    is_disk_full, release_parts, send_progress_update, should_update_progress,
 )
 from core import db_async
+from core.background import spawn
 from core import live_progress
 from core.slots import DownloadSlots, slot_without_session
 from core.host_policy import (
@@ -83,9 +88,15 @@ from core.error_messages import (
     next_fichier_quota_check,
 )
 from core.executors import parse_executor_for, run_parser_with_start_notification
+from core.lanes import MIN_SPLIT_SIZE, LaneRefused, LanesRefused, ordered, segments
 from core.mega_hoster import (
+    MEGA_LANES,
+    MEGA_API_URL,
+    MEGA_BUSY_CODES,
     MegaApiError,
-    download_mega_file,
+    MegaIntegrityError,
+    MegaStreamCut,
+    MegaTransfer,
     fetch_mega_file_info,
     is_mega_url,
     mega_error_message,
@@ -114,8 +125,6 @@ DEFAULT_DOWNLOAD_USER_AGENT = (
 # 두드려도 호스터 쪽에서는 그냥 계속 오는 요청이고, 안 되는 링크는 3번 안에 이미
 # 안 된다. 세 곳 모두 3회로 맞춘다.
 MAX_PROXY_PARSE_RETRIES_CAP = 1
-MAX_DOWNLOAD_RETRIES_PROXY_CAP = 1
-MAX_DOWNLOAD_RETRIES_LOCAL = 1
 
 
 def _retry_special_parse_on_next_proxy(raw_error: str) -> bool:
@@ -153,6 +162,10 @@ FICHIER_HOST_BACKOFF_SECONDS = (1800, 3600, 7200, 7200)  # 30m → 1h → 2h (ca
 #   small file on host B start while big files saturate host A.
 DEFAULT_MAX_CONCURRENT_DOWNLOADS = 8
 DEFAULT_MAX_PER_HOST_DOWNLOADS = 3
+DEFAULT_CONNECTIONS_PER_FILE = 4
+MAX_CONNECTIONS_PER_FILE = 8
+# Lets a host that counts connections forget the ones just closed.
+SPLIT_FALLBACK_WAIT_SEC = 3
 # Sane bounds so a bad config value can't open unlimited sockets or stall everything.
 CONCURRENCY_MIN = 1
 CONCURRENCY_MAX = 32
@@ -266,7 +279,24 @@ MAX_PROGRESS_RESUMES = 100
 # A silent connection is dropped and resumed after this long.
 TRANSFER_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=60, sock_read=120)
 OFFLINE_POLL_SEC = 5
-OFFLINE_MAX_WAIT_SEC = 2 * 3600
+# A laptop can be away from its network overnight. Waiting costs nothing, while a
+# row marked failed for it has to be found and restarted by hand.
+OFFLINE_MAX_WAIT_SEC = 24 * 3600
+# After this long a signed link has usually run out, through no fault of the host.
+STALE_LINK_SEC = 600
+# Dead proxies in a row, without one byte arriving, before the row gives up.
+MAX_PROXY_SWITCHES = 5
+PROXY_TRANSFER_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=60, sock_connect=20, sock_read=120)
+# The name lookup failed, so no request ever reached the host. It is typical for
+# the first seconds after a wake-up or a network change.
+_DNS_FAILURE_MARKERS = (
+    "getaddrinfo failed", "name resolution", "nodename nor servname",
+    "name or service not known", "could not resolve host", "nameresolutionerror",
+)
+
+# The row a parser runs for. Parsers are called from a dozen places and only know
+# a URL, but waiting out a lost connection needs the row to report to and to stop.
+_current_request: ContextVar[Optional[int]] = ContextVar("current_request", default=None)
 
 
 # 파일 대신 페이지를 받아놓고 완료 처리하면 안 된다.
@@ -637,6 +667,35 @@ def _is_line_error(error: BaseException) -> bool:
     ))
 
 
+def _is_dns_failure(error: BaseException) -> bool:
+    text = str(error).lower()
+    return isinstance(error, aiohttp.ClientConnectorDNSError) or any(m in text for m in _DNS_FAILURE_MARKERS)
+
+
+def _is_proxy_fault(error: BaseException) -> bool:
+    """The proxy failed us, as opposed to the host answering through it.
+
+    A host's refusal must not be carried from one address to the next.
+    """
+    return (
+        _is_line_error(error)
+        or isinstance(error, aiohttp.ClientHttpProxyError)
+        or "HTTP 407" in str(error)
+    )
+
+
+class _SplitResponse:
+    """A response whose body arrives over several connections."""
+
+    def __init__(self, response, body):
+        self.headers = response.headers
+        self.content = self
+        self._body = body
+
+    def iter_chunked(self, _size):
+        return self._body
+
+
 class DownloadCore:
     """Async download core"""
 
@@ -659,6 +718,8 @@ class DownloadCore:
         # Mirror hosts already failed per row, so a MultiUp link moves on.
         self._mirrors_tried: Dict[int, frozenset] = {}
         self._learned_host_limits: Dict[str, int] = {}
+        # Hosts that turned an additional connection away. One is all they get.
+        self._single_connection_hosts: set = set()
         self._host_cooldown_until: Dict[str, datetime.datetime] = {}
         self._parse_semaphores: Dict[str, asyncio.Semaphore] = {}
         # Metadata shares host admission with link generation and transfers.
@@ -714,6 +775,25 @@ class DownloadCore:
         return await self._run_parser(url, parse_call, timeout)
 
     async def _run_parser(self, url: str, parse_call, timeout=None):
+        """Resolve a link, sitting out a lost internet connection of our own."""
+        lookups = 0
+        while True:
+            try:
+                return await self._run_parser_once(url, parse_call, timeout)
+            except Exception as error:
+                req_id = _current_request.get()
+                if req_id is None:
+                    raise
+                if await self._wait_until_online(req_id, url, "parsing"):
+                    continue
+                if not _is_dns_failure(error) or lookups >= len(STREAM_INCOMPLETE_RETRY_BACKOFF_SEC):
+                    raise
+                backoff = STREAM_INCOMPLETE_RETRY_BACKOFF_SEC[lookups]
+                lookups += 1
+                if await self._sleep_unless_cancelled(req_id, backoff):
+                    raise
+
+    async def _run_parser_once(self, url: str, parse_call, timeout=None):
         """Serialize resolution per site while allowing parallel file transfers.
 
         Executor work cannot be cancelled once running. Keep its site slot
@@ -1532,6 +1612,7 @@ class DownloadCore:
 
     async def _download_task(self, req_id: int, skip_parsing: bool = False):
         """Task that performs the actual download"""
+        _current_request.set(req_id)
         db = SessionLocal()
         is_1fichier = False
         try:
@@ -2312,6 +2393,7 @@ class DownloadCore:
         response,
         initial_size: int,
         download_mode: str,
+        split: Optional[Callable] = None,
     ):
         """After receiving a 200/206 response, read the body and run completion handling."""
         await self._apply_response_filename(req, db, response, initial_size)
@@ -2347,9 +2429,16 @@ class DownloadCore:
 
         # Actual file download
         print(f"[DEBUG] 파일 다운로드 시작 - 초기크기: {initial_size}, 총크기: {req.total_size}")
-        downloaded_size = await download_file_content(
-            response, req.save_path, initial_size, req.total_size, req, db
-        )
+        body = await split(initial_size, total_size) if split else None
+        if body:
+            async with aclosing(body):
+                downloaded_size = await download_file_content(
+                    _SplitResponse(response, body), req.save_path, initial_size, req.total_size, req, db
+                )
+        else:
+            downloaded_size = await download_file_content(
+                response, req.save_path, initial_size, req.total_size, req, db
+            )
         print(f"[DEBUG] 파일 다운로드 완료 - 최종크기: {downloaded_size}")
 
         await db_async.refresh(db, req)
@@ -2529,6 +2618,8 @@ class DownloadCore:
             "message": "다운로드 완료"
         })
 
+        extract_service.download_finished(req.id)
+
         # Telegram success notification
         try:
             processing_time = None
@@ -2604,41 +2695,108 @@ class DownloadCore:
             print(f"[ERROR] 특수 호스터 재파싱 오류: {reparse_error}")
             raise
 
-    async def _sleep_unless_cancelled(self, req: DownloadRequest, seconds: float) -> bool:
+    async def _sleep_unless_cancelled(self, req_id: int, seconds: float) -> bool:
         """Sleep up to ``seconds``, returning True if the download was cancelled
         meanwhile so the caller can abort the wait. Polls once a second so a stop
         press doesn't have to sit out the whole backoff."""
         waited = 0.0
         while waited < seconds:
-            if cancel_signal.is_cancelled(req.id):
+            if cancel_signal.is_cancelled(req_id):
                 return True
             step = min(1.0, seconds - waited)
             await asyncio.sleep(step)
             waited += step
-        return cancel_signal.is_cancelled(req.id)
+        return cancel_signal.is_cancelled(req_id)
 
-    async def _wait_until_online(self, req: DownloadRequest, url: str) -> bool:
+    async def _wait_until_online(self, req_id: int, url: str, status: str = "downloading") -> bool:
         """Sit out a lost internet connection. True when it was down and came back."""
         target = urlparse(url)
         port = target.port or (80 if target.scheme == "http" else 443)
         if await is_online(target.hostname or "", port):
             return False
-        print(f"[WARNING] 인터넷 연결 끊김 - 대기: {req.id}")
-        await self.send_download_update(req.id, {
-            "status": "downloading",
+        print(f"[WARNING] 인터넷 연결 끊김 - 대기: {req_id}")
+        await self.send_download_update(req_id, {
+            "status": status,
             "download_speed": 0,
             "stall": "offline",
-            "message": "인터넷 연결이 끊겼습니다. 다시 연결되면 이어받습니다.",
+            "message": "인터넷 연결이 끊겼습니다. 다시 연결되면 이어서 진행합니다.",
         })
         waited = 0
         while waited < OFFLINE_MAX_WAIT_SEC:
-            if await self._sleep_unless_cancelled(req, OFFLINE_POLL_SEC):
+            if await self._sleep_unless_cancelled(req_id, OFFLINE_POLL_SEC):
                 return False
             waited += OFFLINE_POLL_SEC
             if await is_online(target.hostname or "", port):
-                print(f"[LOG] 인터넷 연결 복구 - 이어받기: {req.id}")
+                print(f"[LOG] 인터넷 연결 복구 - 이어서 진행: {req_id}")
+                await self.send_download_update(req_id, {"status": status, "stall": ""})
                 return True
         return False
+
+    def _connections_for(self, req: DownloadRequest, url: str) -> int:
+        """How many connections one file may use on this host.
+
+        A host with a known limit of its own counts connections, so it keeps one.
+        MEGA is the exception: its own page opens several for a single file.
+        """
+        wanted = get_config().get("connections_per_file", DEFAULT_CONNECTIONS_PER_FILE)
+        wanted = max(1, min(int(wanted), MAX_CONNECTIONS_PER_FILE)) if isinstance(wanted, (int, float)) else 1
+        if is_mega_url(req.url):
+            return min(wanted, MEGA_LANES)
+        hosts = (host_key_for_url(url), host_key_for_url(admission_url(req)))
+        if any(host in SITE_DOWNLOAD_LIMITS for host in hosts) or is_special_hoster_url(admission_url(req)):
+            return 1
+        return 1 if urlparse(url).hostname in self._single_connection_hosts else wanted
+
+    async def _split_body(self, req, session, url, headers, response, start: int, total: Optional[int]):
+        """The rest of the file over several connections, or ``None`` to use this one.
+
+        This response stays open until a second connection has been let in. Some
+        links work once, and giving up the first answer would lose the file.
+        """
+        lanes = self._connections_for(req, url)
+        ranged = response.status == 206 or response.headers.get("Accept-Ranges", "").lower() == "bytes"
+        if lanes < 2 or not ranged or not total or total - start < MIN_SPLIT_SIZE \
+                or response.headers.get("Content-Encoding"):
+            return None
+        etag = response.headers.get("ETag")
+
+        async def fetch(first: int, end: int):
+            asked = {**headers, "Range": f"bytes={first}-{end - 1}"}
+            async with session.get(url, headers=asked) as part:
+                answer = part.headers.get("Content-Range")
+                if (part.status != 206 or content_range_start(answer) != first
+                        or complete_length(answer) != total or part.headers.get("ETag") != etag):
+                    raise LaneRefused(f"HTTP {part.status}")
+                async for chunk in part.content.iter_chunked(256 * 1024):
+                    yield chunk
+
+        try:
+            async with aclosing(fetch(total - 1, total)) as probe:
+                async for _ in probe:
+                    pass
+        except (LaneRefused, aiohttp.ClientError, asyncio.TimeoutError, ConnectionError) as refusal:
+            print(f"[LOG] 연결을 더 받지 않는 호스트 - 하나로 받기: {urlparse(url).hostname} ({refusal})")
+            self._single_connection_hosts.add(urlparse(url).hostname)
+            return None
+        response.close()
+        print(f"[LOG] 연결 {lanes}개로 나눠 받기: id={req.id}")
+        return ordered(segments(start, total), fetch, lanes)
+
+    async def _pick_proxy(self, req: DownloadRequest, db: Session, tried: set) -> Optional[str]:
+        """The next proxy this transfer has not used up, announced to the UI."""
+        proxy_addr = await proxy_manager.get_next_available_proxy(db, req.id)
+        if not proxy_addr or proxy_addr in tried:
+            return None
+        if self.should_send_sse(req.id, len(tried) + 1):
+            await sse_manager.broadcast_message("proxy_trying", {
+                "id": req.id,
+                "proxy": proxy_addr,
+                "step": "다운로드",
+                "current": len(tried) + 1,
+                "total": len(await proxy_manager.get_user_proxy_list(db)),
+                "failed": await proxy_manager.get_total_failed_count(db),
+            })
+        return proxy_addr
 
     async def _download_file_directly(
         self,
@@ -2650,8 +2808,14 @@ class DownloadCore:
         referer: Optional[str] = None,
         parse_url: Optional[str] = None,
         max_reparse: int = 0,
+        through_proxies: bool = False,
+        first_proxy: Optional[str] = None,
     ):
-        """Direct download (same as the local method).
+        """Write a resolved link to disk, resuming it until it is whole.
+
+        With ``through_proxies`` every request goes through a user proxy, starting
+        with ``first_proxy``. A proxy that dies hands the same ``.part`` to the
+        next one.
 
         cookies, user_agent, referer are arguments for passing through the
         session info that cloudscraper used during the parsing stage. The
@@ -2679,9 +2843,17 @@ class DownloadCore:
 
             if ensure_own_part(req):
                 await db_async.commit(db)
-            timeout = TRANSFER_TIMEOUT
+            timeout = PROXY_TRANSFER_TIMEOUT if through_proxies else TRANSFER_TIMEOUT
+            dead_proxies = set()
+            proxy_addr = None
+            if through_proxies:
+                proxy_addr = first_proxy or await self._pick_proxy(req, db, dead_proxies)
+                if not proxy_addr:
+                    raise Exception("다운로드 실패 - 사용 가능한 프록시가 없음")
 
             reparse_attempted = 0
+            # Our own line was gone long enough for the link to run out.
+            link_went_stale = False
             same_url_retries = 0
             progress_resumes = 0
             current_url = download_url
@@ -2712,7 +2884,9 @@ class DownloadCore:
                             headers['Range'] = f'bytes={initial_size}-'
                             print(f"[DEBUG] 이어받기: {part_size} bytes")
 
-                        async with session.get(current_url, headers=headers) as response:
+                        proxy_url = f"http://{proxy_addr}" if proxy_addr else None
+                        via = {"proxy": proxy_url} if proxy_url else {}
+                        async with session.get(current_url, headers=headers, **via) as response:
                             # AkiraBox may issue a signed URL whose storage
                             # server refuses the GET. This observed plain-text
                             # 403 is not proof of deletion or a missing file.
@@ -2754,7 +2928,7 @@ class DownloadCore:
                                 if await self._resolve_range_overrun(
                                     req, db, response, part_size,
                                     download_mode="proxy" if req.use_proxy else "local",
-                                    session=session, url=current_url, headers=headers,
+                                    session=session, url=current_url, headers=headers, proxy=proxy_url,
                                 ):
                                     return
                                 continue
@@ -2775,6 +2949,8 @@ class DownloadCore:
                             # 호스터 등록 여부와 무관하게 본다. 예전에는
                             # is_special_hoster_url() 로 게이팅돼 있어서 등록되지
                             # 않은 호스터(multiup 등)의 HTML 이 파일로 저장됐다.
+                            if proxy_url and "application/json" in content_type:
+                                raise Exception("파일 대신 HTML/API 페이지를 반환했습니다")
                             if "text/html" in content_type:
                                 if canonical_host(urlparse(admission_url(req)).hostname) == "drive.google.com":
                                     if drive_confirmation_attempted:
@@ -2801,19 +2977,53 @@ class DownloadCore:
                             await self._consume_response_and_finish(
                                 req, db, response, initial_size,
                                 download_mode="proxy" if req.use_proxy else "local",
+                                split=None if proxy_url else (
+                                    lambda start, total: self._split_body(
+                                        req, session, current_url, headers, response, start, total)
+                                ),
                             )
                             return  # Exit immediately on success
+                except LanesRefused:
+                    print(f"[LOG] 여러 연결을 거절하는 호스트 - 연결 하나로 이어받기: {urlparse(current_url).hostname}")
+                    self._single_connection_hosts.add(urlparse(current_url).hostname)
+                    await asyncio.sleep(SPLIT_FALLBACK_WAIT_SEC)
+                    continue
                 except Exception as e:
                     if isinstance(e, ResumeMismatch) and resume_mismatches < 2:
                         # The bad tail is already gone; ask again from there.
                         resume_mismatches += 1
                         continue
-                    if _is_line_error(e) and await self._wait_until_online(req, current_url):
-                        continue
+                    current_disk_size = (
+                        os.path.getsize(req.save_path)
+                        if getattr(req, "save_path", None) and os.path.exists(req.save_path)
+                        else 0
+                    )
+                    moved = current_disk_size > part_size
+                    if _is_line_error(e):
+                        if moved and time.time() - os.path.getmtime(req.save_path) > STALE_LINK_SEC:
+                            link_went_stale = True  # the computer slept through it
+                        if await self._wait_until_online(
+                                req.id, f"http://{proxy_addr}" if proxy_addr else current_url):
+                            link_went_stale = True
+                            continue
+                    if proxy_addr and _is_proxy_fault(e):
+                        print(f"[WARNING] 프록시 전송 실패({proxy_addr}): {str(e) or type(e).__name__}")
+                        await proxy_manager.mark_proxy_failed(db, proxy_addr)
+                        if moved:
+                            dead_proxies.clear()
+                        dead_proxies.add(proxy_addr)
+                        another = (
+                            await self._pick_proxy(req, db, dead_proxies)
+                            if len(dead_proxies) < MAX_PROXY_SWITCHES else None
+                        )
+                        if another:
+                            proxy_addr = another
+                            continue
                     err_text = str(e) or type(e).__name__
                     lowered = err_text.lower()
                     expired = ("HTTP 404" in err_text or "HTTP 410" in err_text
-                               or "Not Found" in err_text or "Gone" in err_text)
+                               or "Not Found" in err_text or "Gone" in err_text
+                               or (link_went_stale and "HTTP 403" in err_text))
                     # Special hosters assign a per-request download node; a connect
                     # timeout / refused / reset means that node is unreachable, so
                     # re-resolving the page yields a fresh node instead of hammering
@@ -2841,15 +3051,11 @@ class DownloadCore:
                         "전송이 중간에 끊겼습니다",
                     ))
 
-                    current_disk_size = (
-                        os.path.getsize(req.save_path)
-                        if getattr(req, "save_path", None) and os.path.exists(req.save_path)
-                        else 0
-                    )
-                    moved = current_disk_size > part_size
                     # A reset or a silent line after bytes flowed is a drop too,
                     # whatever words the error uses.
-                    stream_incomplete = stream_incomplete or (moved and _is_line_error(e))
+                    stream_incomplete = (
+                        stream_incomplete or (moved and _is_line_error(e)) or _is_dns_failure(e)
+                    )
                     if (
                         stream_incomplete
                         and moved
@@ -2889,7 +3095,7 @@ class DownloadCore:
                             "message": f"{reason} — {backoff}초 후 이어받기 재시도 "
                                        f"({same_url_retries}/{total_tries})",
                         })
-                        if await self._sleep_unless_cancelled(req, backoff):
+                        if await self._sleep_unless_cancelled(req.id, backoff):
                             raise
                         continue  # retry the same current_url
 
@@ -2913,9 +3119,12 @@ class DownloadCore:
                         )
 
                     should_reparse = expired or conn_failed
+                    # One fresh link after our own outage. A proxied 1fichier row
+                    # got its link for the proxy's address, so it starts over.
+                    allowance = max_reparse + (link_went_stale and (is_special or not req.use_proxy))
                     can_reparse = (
                         should_reparse
-                        and reparse_attempted < max_reparse
+                        and reparse_attempted < allowance
                         and (reparse_url or is_special)
                     )
                     if not can_reparse:
@@ -2924,7 +3133,7 @@ class DownloadCore:
                     reparse_attempted += 1
                     reason = "노드 연결 실패" if conn_failed and not expired else "링크 만료/세션손실"
                     print(f"[WARNING] 다운로드 실패({reason}: {err_text}) - "
-                          f"재해석 시도 {reparse_attempted}/{max_reparse}")
+                          f"재해석 시도 {reparse_attempted}/{allowance}")
 
                     if is_special:
                         new_result = await self._reparse_special_for_retry(req, proxies=None)
@@ -3029,346 +3238,20 @@ class DownloadCore:
         db: Session,
         download_url: str = None,
         success_proxy: str = None,
-        cookies: Optional[Dict[str, str]] = None,
-        user_agent: Optional[str] = None,
-        referer: Optional[str] = None,
     ):
-        """Perform the actual file download (including the parsing session context)."""
+        """Transfer a link through the user's proxies when the row asks for them.
+
+        A failure is recorded on the row and not raised again.
+        """
         assert_resolved_file_url(download_url or req.url)
         try:
-            print(f"[DEBUG] 파일 다운로드 시작: {req.id}")
-
-            # Build the file save path (including the .part extension)
-            print(f"[LOG] 다운로드 파일명 확인: req.file_name={req.file_name}, save_path={req.save_path}")
-            if not req.save_path:
-                filename_to_use = req.file_name or f"download_{req.id}"
-                print(f"[LOG] 파일명 결정: '{filename_to_use}'")
-                req.save_path = generate_file_path(filename_to_use, is_temporary=True, owner=req.id)
-                print(f"[LOG] 생성된 저장 경로: '{req.save_path}'")
-                await db_async.commit(db)
-
-            # Proxy download retry logic - retry while available proxies remain
-            if ensure_own_part(req):
-                await db_async.commit(db)
-            timeout = TRANSFER_TIMEOUT
-            download_success = False
-            retry_count = 0
-            proxy_addr = None
-
-            # In proxy mode, track the total count and failure count
-            total_proxies = 0
-            failed_count = 0
-            if req.use_proxy:
-                total_proxy_list = await proxy_manager.get_user_proxy_list(db)
-                total_proxies = len(total_proxy_list) if total_proxy_list else 0
-
-            # Proxy download: as many as the proxy count; general download: 3 retries
-            MAX_DOWNLOAD_RETRIES = (
-                min(MAX_DOWNLOAD_RETRIES_PROXY_CAP, total_proxies)
-                if req.use_proxy else MAX_DOWNLOAD_RETRIES_LOCAL
+            await self._download_file_directly(
+                req, db, download_url or req.url,
+                through_proxies=bool(req.use_proxy), first_proxy=success_proxy,
             )
-            while not download_success and retry_count < MAX_DOWNLOAD_RETRIES:
-                # Check the download-stopped state
-                await db_async.refresh(db, req)
-                if req.status == StatusEnum.stopped:
-                    print(f"[LOG] 다운로드 정지됨, 다운로드 중단: {req.id}")
-                    return
-
-                if req.use_proxy:
-                    # On the first attempt, use the proxy that succeeded at parsing
-                    if retry_count == 0 and success_proxy:
-                        proxy_addr = success_proxy
-                        print(f"[LOG] 파싱 성공 프록시 재사용: {proxy_addr}")
-                    else:
-                        proxy_addr = await proxy_manager.get_next_available_proxy(db, req.id)
-                        if not proxy_addr:
-                            print(f"[ERROR] 더 이상 사용 가능한 프록시가 없음")
-                            raise Exception("모든 프록시 시도 실패")
-
-                try:
-                    # Proxy setup
-                    connector = None
-                    if req.use_proxy and proxy_addr:
-                        print(f"[LOG] 다운로드 프록시 시도 {retry_count + 1}: {proxy_addr}")
-
-                        # Throttle SSE frequency (every 50, or every 10 seconds)
-                        if self.should_send_sse(req.id, retry_count + 1):
-                            total_failed_count = await proxy_manager.get_total_failed_count(db)
-                            await sse_manager.broadcast_message("proxy_trying", {
-                                "id": req.id,
-                                "proxy": proxy_addr,
-                                "step": "다운로드",
-                                "current": retry_count + 1,
-                                "total": total_proxies,
-                                "failed": total_failed_count
-                            })
-                            print(f"[LOG] SSE 다운로드시도 전송: {retry_count + 1}/{total_proxies} (실패: {total_failed_count})")
-                        else:
-                            total_failed_count = await proxy_manager.get_total_failed_count(db)
-                            print(f"[LOG] SSE 다운로드시도 스킵: {retry_count + 1}/{total_proxies} (실패: {total_failed_count})")
-
-                        connector = aiohttp.TCPConnector()
-
-                    proxy_url = f"http://{proxy_addr}" if req.use_proxy and proxy_addr else None
-                    session_cookies = cookies or {}
-                    async with aiohttp.ClientSession(
-                        timeout=timeout,
-                        connector=connector,
-                        **build_download_cookie_options(session_cookies, download_url or req.url),
-                    ) as session:
-                            headers = build_download_headers(user_agent=user_agent, referer=referer)
-                            initial_size = 0
-
-                            # Check for an existing file (resume support)
-                            part_size = os.path.getsize(req.save_path) if os.path.exists(req.save_path) else 0
-                            if part_size > 0:
-                                initial_size = resume_offset(part_size)
-                                headers['Range'] = f'bytes={initial_size}-'
-                                print(f"[DEBUG] 이어받기: {part_size} bytes")
-
-                            actual_url = download_url if download_url else req.url
-                            async with session.get(actual_url, headers=headers, proxy=proxy_url) as response:
-                                if response.status == RANGE_NOT_SATISFIABLE and initial_size > 0:
-                                    if await self._resolve_range_overrun(
-                                        req, db, response, part_size,
-                                        download_mode="proxy" if proxy_url else "local",
-                                        session=session, url=actual_url,
-                                        headers=headers, proxy=proxy_url,
-                                    ):
-                                        download_success = True
-                                        break
-                                    # The .part is gone; let the bounded retry
-                                    # loop re-request the whole file from zero.
-                                    raise Exception("HTTP 416: 이어받기 지점이 파일 끝을 넘어 처음부터 다시 받습니다")
-                                if response.status not in [200, 206]:
-                                    raise Exception(http_failure_message(
-                                        response.status, response.reason, response.headers
-                                    ))
-
-                                # A 200 answering our Range means the range was
-                                # ignored and the body restarts at byte zero, so
-                                # what is on disk must be overwritten.
-                                initial_size = effective_initial_size(response.status, initial_size)
-                                assert_range_answered(response, initial_size)
-
-                                content_type = (response.headers.get("Content-Type") or "").lower()
-                                if "text/html" in content_type or "application/json" in content_type:
-                                    preview = await response.content.read(_BLOCK_PAGE_SNIFF_BYTES)
-                                    raise Exception(_network_block_notice(preview) or "파일 대신 HTML/API 페이지를 반환했습니다")
-                                await self._apply_response_filename(req, db, response, initial_size)
-
-                                # Content-Length / Content-Range. Both 200 and 206
-                                # state the true byte length and supersede any
-                                # approximate size parsed from HTML metadata.
-                                content_length = response.headers.get('Content-Length')
-                                total_size = (
-                                    complete_length(response.headers.get('Content-Range'))
-                                    or total_size_from_content_length(content_length, initial_size)
-                                )
-                                if total_size is not None and total_size > 0:
-                                    req.total_size = total_size
-                                    await db_async.commit(db)
-                                    print(f"[LOG] Content-Length로 total_size 설정: {req.total_size}")
-
-                                # Telegram download-start notification (after the HTTP connection succeeds)
-                                try:
-                                    file_name = req.file_name or "Unknown File"
-                                    file_size = req.file_size
-                                    download_mode = "proxy" if proxy_url else "local"
-                                    send_telegram_start_notification(file_name, download_mode, "ko", file_size, file_size_bytes=req.total_size)
-                                    print(f"[LOG] 텔레그램 다운로드 시작 알림 전송: {file_name}")
-                                except Exception as telegram_error:
-                                    print(f"[WARNING] 텔레그램 다운로드 시작 알림 실패: {telegram_error}")
-
-                                # Actual file download
-                                print(f"[DEBUG] 파일 다운로드 시작 - 초기크기: {initial_size}, 총크기: {req.total_size}")
-                                downloaded_size = await download_file_content(
-                                    response, req.save_path, initial_size, req.total_size, req, db
-                                )
-                                print(f"[DEBUG] 파일 다운로드 완료 - 최종크기: {downloaded_size}")
-
-                                await db_async.refresh(db, req)
-                                if cancel_signal.is_cancelled(getattr(req, "id", None)) or getattr(req, "status", None) == StatusEnum.stopped:
-                                    print(f"[LOG] 다운로드 {req.id} 정지 확인, 완료 처리 건너뜀")
-                                    req.status = StatusEnum.stopped
-                                    req.next_retry_at = None
-                                    await db_async.commit(db)
-                                    return
-
-                                # 완료로 찍기 전에 실제 파일인지 확인한다.
-                                assert_downloaded_a_real_file(
-                                    req, downloaded_size,
-                                    response.headers.get("Content-Type") or "",
-                                )
-
-                                # Rename the .part file to the final file name
-                                req.save_path = await finish_part(req.save_path)
-                                await db_async.commit(db)  # Commit the file path change immediately
-
-                                # Completion handling
-                                print(f"[LOG] 다운로드 완료 처리 시작: {req.id}")
-                                req.status = StatusEnum.done
-                                req.downloaded_size = downloaded_size
-                                req.finished_at = datetime.datetime.now()
-                                _clear_failure_metadata(req)
-                                print(f"[LOG] 상태를 done으로 변경 완료")
-
-                                await db_async.commit(db)
-                                download_success = True
-                                break  # Exit the retry loop on success
-
-                except Exception as download_error:
-                    print(f"[ERROR] 다운로드 실패 ({retry_count + 1}): {download_error}")
-
-                    if classify_error("다운로드", str(download_error)).kind != KIND_TRANSIENT:
-                        raise
-
-                    # Both 404/410 signal link expiry or session loss - attempt re-parsing
-                    err_text = str(download_error)
-                    expired = (
-                        "404" in err_text or "410" in err_text
-                        or "Gone" in err_text or "Not Found" in err_text
-                    )
-                    if expired:
-                        # A missing file response is not authority to re-issue
-                        # another download session immediately.
-                        raise download_error
-
-                    if req.use_proxy and proxy_addr:
-                        # Record the failed proxy and increment the failure count
-                        await proxy_manager.mark_proxy_failed(db, proxy_addr)
-                        failed_count += 1
-                        retry_count += 1
-                        print(f"[LOG] 다음 프록시로 재시도... ({retry_count}/{MAX_DOWNLOAD_RETRIES})")
-
-                        # Throttle SSE frequency (every 50, or every 10 seconds)
-                        if self.should_send_sse(req.id, retry_count):
-                            total_failed_count = await proxy_manager.get_total_failed_count(db)
-                            await sse_manager.broadcast_message("proxy_trying", {
-                                "id": req.id,
-                                "proxy": proxy_addr,
-                                "step": "다운로드 실패",
-                                "current": retry_count,
-                                "total": total_proxies,
-                                "failed": total_failed_count
-                            })
-                            print(f"[LOG] SSE 다운로드실패 전송: {retry_count}/{total_proxies} (실패: {total_failed_count})")
-                        else:
-                            total_failed_count = await proxy_manager.get_total_failed_count(db)
-                            print(f"[LOG] SSE 다운로드실패 스킵: {retry_count}/{total_proxies} (실패: {total_failed_count})")
-
-                        # Check the max retry count
-                        if retry_count >= MAX_DOWNLOAD_RETRIES:
-                            print(f"[ERROR] 최대 다운로드 재시도 횟수({MAX_DOWNLOAD_RETRIES}) 초과")
-                            break
-
-                        continue
-                    else:
-                        # Non-proxy (local) download: retry in-place for transient
-                        # blips up to MAX_DOWNLOAD_RETRIES_LOCAL instead of failing
-                        # on the first error (the loop is already bounded for this).
-                        retry_count += 1
-                        if retry_count >= MAX_DOWNLOAD_RETRIES:
-                            raise download_error
-                        print(f"[LOG] 로컬 다운로드 재시도... ({retry_count}/{MAX_DOWNLOAD_RETRIES})")
-                        continue
-
-            if not download_success:
-                if req.use_proxy:
-                    if retry_count >= MAX_DOWNLOAD_RETRIES:
-                        raise Exception(f"다운로드 실패 - 최대 재시도 횟수({MAX_DOWNLOAD_RETRIES}) 초과")
-                    else:
-                        raise Exception("다운로드 실패 - 사용 가능한 프록시가 없음")
-                else:
-                    raise Exception("다운로드 실패")
-
-            await self.send_download_update(req.id, {
-                "status": "done",
-                "progress": 100,
-                "message": f"다운로드 완료! 저장 위치: {req.save_path}"
-            })
-            print(f"[LOG] SSE 완료 메시지 전송 완료")
-
-            # Telegram success notification
-            print(f"[DEBUG] 텔레그램 성공 알림 전송 시작 (경로2): {req.file_name}")
-            try:
-                # Compute the processing time
-                processing_time = None
-                if req.started_at and req.finished_at:
-                    time_diff = req.finished_at - req.started_at
-                    hours, remainder = divmod(int(time_diff.total_seconds()), 3600)
-                    minutes, seconds = divmod(remainder, 60)
-                    processing_time = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-
-                download_mode = "proxy" if req.use_proxy else "local"
-                send_telegram_notification(req.file_name, "success", language="ko",
-                                         file_size_str=req.file_size, save_path=req.save_path,
-                                         requested_time=processing_time, download_mode=download_mode)
-            except Exception as telegram_error:
-                print(f"[WARNING] 텔레그램 성공 알림 실패: {telegram_error}")
-
-            print(f"[LOG] 다운로드 완료 처리 전체 완료: {req.save_path}")
-
-            # Cooldown to avoid back-to-back 1fichier requests
-            if "1fichier" in req.url.lower():
-                print(f"[LOG] 1fichier 다운로드 완료 - 5초 쿨다운 시작")
-                await asyncio.sleep(5)
-                print(f"[LOG] 1fichier 쿨다운 완료")
-
-        except Exception as e:
-            print(f"[ERROR] 파일 다운로드 실패: {e}")
-            await db_async.refresh(db, req)
-            if cancel_signal.is_cancelled(getattr(req, "id", None)) or getattr(req, "status", None) == StatusEnum.stopped:
-                req.status = StatusEnum.stopped
-                req.next_retry_at = None
-                await db_async.commit(db)
-                return
-            if await self._fall_back_to_next_mirror(req, db, e):
-                return
-            verdict = apply_failure_to_request(req, "다운로드", str(e))
-            user_message = verdict.user_message
-            req.status = _status_after_failure(verdict)
-            req.finished_at = datetime.datetime.now()
-            await db_async.commit(db)
-
-            await self.send_download_update(req.id, {
-                "status": "failed",
-                "message": user_message,
-                "stage": "다운로드",
-                "raw_error": str(e),
-                "failure_kind": verdict.kind,
-                "next_retry_at": verdict.next_retry_at.isoformat() if verdict.next_retry_at else None,
-                "attempt_count": verdict.attempt_count,
-            })
-
-            # Telegram failure notification
-            try:
-                # Compute the processing time (even on failure)
-                processing_time = None
-                if req.started_at and req.finished_at:
-                    time_diff = req.finished_at - req.started_at
-                    hours, remainder = divmod(int(time_diff.total_seconds()), 3600)
-                    minutes, seconds = divmod(remainder, 60)
-                    processing_time = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-
-                print(f"[DEBUG] 텔레그램 실패 알림 전송 시작: {req.file_name}")
-                send_telegram_notification(
-                    req.file_name, "failed", error=user_message, language="ko",
-                    file_size_str=req.file_size, requested_time=processing_time,
-                    download_mode="proxy" if req.use_proxy else "local",
-                    attempted_url=download_url or req.url,
-                    attempt_count=verdict.attempt_count, failure_kind=verdict.kind,
-                )
-            except Exception as telegram_error:
-                print(f"[WARNING] 텔레그램 실패 알림 실패: {telegram_error}")
-
-        finally:
-            # Force a status check and log
-            try:
-                await db_async.refresh(db, req)
-                print(f"[LOG] 최종 상태 확인: ID={req.id}, 상태={req.status}, 완료시간={req.finished_at}")
-            except Exception as final_error:
-                print(f"[ERROR] 최종 상태 확인 실패: {final_error}")
+        except Exception as error:
+            if not getattr(error, "_failure_already_recorded", False):
+                raise
 
     async def _perform_local_download_async(self, req: DownloadRequest, db: Session):
         """Perform a local download"""
@@ -3452,7 +3335,7 @@ class DownloadCore:
         await db_async.commit(db)
         print(f"[LOG] 공유 링크를 파일별로 나눕니다: id={req.id}, 전체 {len(files)}개, 새 줄 {len(others)}개")
         await sse_manager.broadcast_message("force_refresh", {})
-        asyncio.create_task(self._delayed_start_next_pending())
+        spawn(self._delayed_start_next_pending())
 
     async def _download_special_hoster_async(self, req: DownloadRequest, db: Session):
         """Resolve a file hosting page (MegaUp/DataNodes, etc.) to a final link, then download."""
@@ -3669,82 +3552,18 @@ class DownloadCore:
         await db_async.commit(db)
 
         try:
-            file_id, key = parse_mega_url(req.url)
-            async with aiohttp.ClientSession() as session:
-                info = await fetch_mega_file_info(session, file_id, key)
-
-                # MEGA's decrypted attributes are the authoritative name — apply
-                # unconditionally. (The URL alone only yields a host/id
-                # placeholder, e.g. "mega.nz", which can carry a '.' and would
-                # otherwise be mistaken for an already-resolved name.)
-                req.file_name = info.name
-                req.total_size = info.size
-                req.file_size = _format_bytes(info.size)
-                if not req.original_url:
-                    req.original_url = req.url
-                if not req.save_path:
-                    req.save_path = generate_file_path(
-                        info.name or f"download_{req.id}", is_temporary=True, owner=req.id
-                    )
-                ensure_own_part(req)
-                assert_room_for(req.save_path, info.size)
-                if not req.started_at:
-                    req.started_at = datetime.datetime.now()
-                req.status = StatusEnum.downloading
-                await db_async.commit(db)
-
-                await sse_manager.broadcast_message("filename_update", {
-                    "id": req.id, "filename": req.file_name, "file_size": req.file_size
-                })
-                await self.send_download_update(req.id, {
-                    "status": "downloading", "progress": 0, "message": "MEGA 다운로드 중..."
-                })
-
-                # Throttled progress: keep downloaded_size live, push SSE ~1/s.
-                last_sse = [0.0]
-
-                def progress_cb(downloaded: int, total: int):
-                    req.downloaded_size = downloaded
-                    now = time.time()
-                    if now - last_sse[0] >= 1.0 or downloaded >= total:
-                        last_sse[0] = now
-                        pct = round(downloaded / total * 100, 1) if total else 0
-                        asyncio.create_task(self.send_download_update(
-                            req.id, {"status": "downloading", "progress": pct}
-                        ))
-
-                written = await download_mega_file(
-                    session, info, req.save_path,
-                    progress_cb=progress_cb,
-                    is_cancelled=lambda: cancel_signal.is_cancelled(req.id),
-                )
-
-            # Rename .part → final name
-            req.save_path = await finish_part(req.save_path)
-
-            req.status = StatusEnum.done
-            req.downloaded_size = written
-            req.finished_at = datetime.datetime.now()
-            _clear_failure_metadata(req)
-            await db_async.commit(db)
-            await self.send_download_update(req.id, {
-                "status": "done", "progress": 100, "message": "다운로드 완료"
-            })
-            try:
-                send_telegram_notification(
-                    req.file_name, "success", language="ko",
-                    file_size_str=req.file_size, save_path=req.save_path,
-                    download_mode="local",
-                )
-            except Exception as telegram_error:
-                print(f"[WARNING] 텔레그램 성공 알림 실패: {telegram_error}")
+            written = await self._transfer_mega(req, db)
+            await self._finalize_completed_file(req, db, written, "local")
 
         except asyncio.CancelledError:
             # stop_download_async owns the 'stopped' status; just unwind.
             raise
         except Exception as e:
             print(f"[ERROR] MEGA 처리 실패: {e}")
-            message = mega_error_message(e) if isinstance(e, MegaApiError) else str(e)
+            if is_disk_full(e):
+                message = DISK_FULL
+            else:
+                message = mega_error_message(e) if isinstance(e, MegaApiError) else str(e) or type(e).__name__
             verdict = apply_failure_to_request(req, "MEGA", message)
             req.status = _status_after_failure(verdict)
             req.finished_at = datetime.datetime.now()
@@ -3758,6 +3577,93 @@ class DownloadCore:
                 "next_retry_at": verdict.next_retry_at.isoformat() if verdict.next_retry_at else None,
                 "attempt_count": verdict.attempt_count,
             })
+
+    async def _prepare_mega_row(self, req: DownloadRequest, db: Session, info) -> None:
+        # MEGA's decrypted attributes are the authoritative name — apply
+        # unconditionally. (The URL alone only yields a host/id placeholder,
+        # e.g. "mega.nz", which can carry a '.' and would otherwise be mistaken
+        # for an already-resolved name.)
+        req.file_name = info.name
+        req.total_size = info.size
+        req.file_size = _format_bytes(info.size)
+        if not req.original_url:
+            req.original_url = req.url
+        if not (req.save_path or "").endswith(PART_SUFFIX):
+            # Anything else is a finished file the user already has.
+            req.save_path = generate_file_path(
+                info.name or f"download_{req.id}", is_temporary=True, owner=req.id
+            )
+        ensure_own_part(req)
+        assert_room_for(req.save_path, info.size)
+        if not req.started_at:
+            req.started_at = datetime.datetime.now()
+        req.status = StatusEnum.downloading
+        await db_async.commit(db)
+        await sse_manager.broadcast_message("filename_update", {
+            "id": req.id, "filename": req.file_name, "file_size": req.file_size
+        })
+        await self.send_download_update(req.id, {
+            "status": "downloading", "message": "MEGA 다운로드 중..."
+        })
+
+    async def _transfer_mega(self, req: DownloadRequest, db: Session) -> int:
+        """Bring a MEGA file to disk, resuming it until it is whole."""
+        file_id, key = parse_mega_url(req.url)
+        transfer = None
+        reported = 0
+        retries = 0
+        started_over = False
+
+        def cancelled() -> bool:
+            return cancel_signal.is_cancelled(req.id)
+
+        async def on_progress(done: int, total: int) -> None:
+            nonlocal reported
+            if should_update_progress(done, reported, total, req):
+                reported = await send_progress_update(done, total, reported, req, db)
+
+        async with aiohttp.ClientSession() as session:
+            while True:
+                before = transfer.done if transfer else 0
+                try:
+                    # The content URL expires, so every connection starts with a
+                    # fresh one. It costs a single small request.
+                    info = await fetch_mega_file_info(session, file_id, key)
+                    if transfer is None:
+                        await self._prepare_mega_row(req, db, info)
+                        transfer = MegaTransfer(info, req.save_path, self._connections_for(req, info.download_url))
+                        await asyncio.to_thread(transfer.load, cancelled)
+                        reported = before = transfer.done
+                    transfer.info = info
+                    return await transfer.run(session, on_progress, cancelled)
+                except MegaIntegrityError:
+                    # Only bytes of an earlier run can be at fault: a power cut
+                    # leaves a tail that was never written.
+                    if not transfer.reused or started_over:
+                        raise
+                    print(f"[WARNING] MEGA 받아 둔 조각이 손상됨 - 처음부터 다시 받는다: {req.id}")
+                    started_over = True
+                    transfer.restart()
+                    reported = 0
+                except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionError,
+                        MegaStreamCut, MegaApiError) as error:
+                    if isinstance(error, MegaApiError) and error.code not in MEGA_BUSY_CODES:
+                        raise
+                    if _is_line_error(error) and await self._wait_until_online(
+                            req.id, MEGA_API_URL, req.status.value):
+                        continue
+                    if transfer and transfer.done > before:
+                        retries = 0
+                    if retries >= len(STREAM_INCOMPLETE_RETRY_BACKOFF_SEC):
+                        raise
+                    backoff = STREAM_INCOMPLETE_RETRY_BACKOFF_SEC[retries]
+                    retries += 1
+                    print(f"[WARNING] MEGA 연결 끊김({error}) - {backoff}초 뒤 이어받기 {retries}")
+                    await self.send_download_update(req.id, {
+                        "status": req.status.value, "download_speed": 0, "stall": "reconnect",
+                    })
+                    if await self._sleep_unless_cancelled(req.id, backoff):
+                        raise asyncio.CancelledError()
 
     async def stop_download_async(self, req_id: int, db: Session) -> bool:
         """Stop an async download"""
@@ -3906,7 +3812,7 @@ class DownloadCore:
         # rows still in 'pending' state, so the just-finished/stopped download is
         # never itself restarted here. (Previously a stop returned early and left
         # other queued downloads stranded until an unrelated download finished.)
-        asyncio.create_task(self._delayed_start_next_pending())
+        spawn(self._delayed_start_next_pending())
 
     async def _delayed_start_next_pending(self):
         """Start a pending download after a delay for the semaphore to release"""

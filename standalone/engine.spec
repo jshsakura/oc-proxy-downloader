@@ -13,11 +13,16 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 backend_dir = Path("../backend").resolve()
+if not any(Path("7zip").glob("7z*")):
+    raise SystemExit("7zip 폴더가 없습니다: python fetch_7zip.py 7zip 을 먼저 실행하세요")
 
 a = Analysis(
     [str(backend_dir / "main.py")],
     pathex=[str(backend_dir)],
-    datas=[(str(f), "locales") for f in (backend_dir / "locales").glob("*.json")]
+    # fetch_7zip.py 가 먼저 받아 둔다. 윈도우의 7z.dll 이 RAR 을 푼다.
+    binaries=[(str(f), "7zip") for f in Path("7zip").glob("7z*")],
+    datas=[(str(f), "7zip") for f in Path("7zip").glob("License.txt")]
+    + [(str(f), "locales") for f in (backend_dir / "locales").glob("*.json")]
     + collect_data_files("patchright")
     + collect_data_files("cloudscraper"),
     hiddenimports=[

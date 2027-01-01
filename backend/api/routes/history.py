@@ -22,6 +22,18 @@ from core import live_progress
 from core.simple_parser import derive_display_name
 
 
+def _files_of(download) -> dict:
+    """Where the file is, and what became of it when it was an archive."""
+    return {
+        "save_path": download.save_path,
+        # The link the user gave. ``url`` may be what a container resolved to.
+        "original_url": download.original_url,
+        "extract_state": download.extract_state,
+        "extract_note": download.extract_note,
+        "extract_path": download.extract_path,
+    }
+
+
 def _failure_kind_of(download: DownloadRequest) -> str:
     """The stored classification, falling back to the error text.
 
@@ -209,6 +221,7 @@ def get_working_downloads(
                 "use_proxy": download.use_proxy or False,
                 "error_message": download.error,
                 "failure_kind": _failure_kind_of(download),
+                **_files_of(download),
                 # The URL actually being fetched — after an ouo unwrap the
                 # original is a shortlink, which says nothing about where
                 # the bytes come from.
@@ -307,6 +320,7 @@ def get_completed_downloads(
                 "use_proxy": download.use_proxy or False,
                 "error_message": download.error,
                 "failure_kind": _failure_kind_of(download),
+                **_files_of(download),
                 # The URL actually being fetched — after an ouo unwrap the
                 # original is a shortlink, which says nothing about where
                 # the bytes come from.
@@ -368,6 +382,7 @@ def get_active_downloads(db: Session = Depends(get_db)):
                 "use_proxy": download.use_proxy or False,
                 "error_message": download.error,
                 "failure_kind": _failure_kind_of(download),
+                **_files_of(download),
                 # The URL actually being fetched — after an ouo unwrap the
                 # original is a shortlink, which says nothing about where
                 # the bytes come from.

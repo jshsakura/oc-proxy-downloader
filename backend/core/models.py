@@ -98,6 +98,11 @@ class DownloadRequest(_AsDictMixin, Base):
     # Alternative links for the same file, next first (JSON array). The row
     # moves to the next one when its link is deleted, unparseable or held.
     mirror_urls = Column(Text, nullable=True)
+    # Unpacking a finished archive: waiting (for other volumes), queued, running,
+    # done or failed. Kept apart from ``status``: the download itself succeeded.
+    extract_state = Column(String, nullable=True)
+    extract_note = Column(String, nullable=True)  # the archives.py reason of a failure
+    extract_path = Column(String, nullable=True)  # what came out of the archive
 
     @validates("file_name")
     def _drop_site_tag(self, _key, value):

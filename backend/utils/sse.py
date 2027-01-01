@@ -4,6 +4,7 @@ SSE message-sending utilities
 
 import asyncio
 import threading
+from core.background import spawn
 from services.sse_manager import sse_manager
 
 
@@ -12,9 +13,9 @@ def send_sse_message(message_type: str, data: dict):
     try:
         # Check whether there is a current loop
         try:
-            loop = asyncio.get_running_loop()
             # Create a task on the current loop
-            loop.create_task(sse_manager.broadcast_message(message_type, data))
+            asyncio.get_running_loop()
+            spawn(sse_manager.broadcast_message(message_type, data))
         except RuntimeError:
             # No loop, so create a new loop in a thread
             def run_broadcast():

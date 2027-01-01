@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from core.background import spawn
 from core.db import get_db, SessionLocal
 from core import db_async
 from core.models import DownloadRequest, StatusEnum
@@ -185,7 +186,7 @@ async def start_audit(request: AuditRequest, db: Session = Depends(get_db)):
             return {"started": False, "total": 0, "message": "검수 대상 없음"}
 
         # Handle via a background task — the lock is released in _run_audit's finally.
-        asyncio.create_task(_run_audit(target_ids))
+        spawn(_run_audit(target_ids))
         return {"started": True, "total": total}
     except Exception:
         if _audit_lock.locked():

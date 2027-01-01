@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Oturum açmayı telefonunuzdan onaylayın. Hesap otomatik olarak kaydedilecek.",
   "terabox_qr_waiting": "Taramayı bekliyor · birkaç dakika içinde süresi dolar",
   "terabox_qr_save_hint": "QR onayı hesabı otomatik olarak kaydeder. Parola gerekmez.",
-  "terabox_cookie_intro": "Bir TeraBox tarayıcı oturumundaki ndus çerezini yapıştırın. QR ile oturum açma çalışmazsa veya hesabınız Google ya da Apple ile oturum açıyorsa bunu kullanın."
+  "terabox_cookie_intro": "Bir TeraBox tarayıcı oturumundaki ndus çerezini yapıştırın. QR ile oturum açma çalışmazsa veya hesabınız Google ya da Apple ile oturum açıyorsa bunu kullanın.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

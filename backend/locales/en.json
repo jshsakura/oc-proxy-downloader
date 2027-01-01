@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Approve the login on your phone. The account will be saved automatically.",
   "terabox_qr_waiting": "Waiting for scan · expires in a few minutes",
   "terabox_qr_save_hint": "QR approval saves the account automatically. No password is needed.",
-  "terabox_cookie_intro": "Paste the ndus cookie from a TeraBox browser session. Use this if QR sign-in does not work or your account uses Google or Apple sign-in."
+  "terabox_cookie_intro": "Paste the ndus cookie from a TeraBox browser session. Use this if QR sign-in does not work or your account uses Google or Apple sign-in.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }
