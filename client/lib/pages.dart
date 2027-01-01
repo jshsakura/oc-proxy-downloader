@@ -431,11 +431,14 @@ class DashPage extends StatelessWidget {
           pal: p,
           radius: 12,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          child: Row(children: [
-            Ico(stats[i].$3, size: 15, color: p.soft),
-            const SizedBox(width: 8),
-            Expanded(child: Text(stats[i].$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(11.5, p.soft))),
-            Text(stats[i].$2, style: ts(mob ? 14 : 16, p.ink, w: FontWeight.w700, num: true)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Ico(stats[i].$3, size: 14, color: p.soft),
+              const SizedBox(width: 7),
+              Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(stats[i].$1, style: ts(12, p.soft)))),
+            ]),
+            const SizedBox(height: 4),
+            Text(stats[i].$2, style: ts(mob ? 17 : 20, p.ink, w: FontWeight.w700, num: true, h: 1.25)),
           ]),
         );
     Widget card(String title, Widget child) => Box(
@@ -537,7 +540,14 @@ class DashPage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Row(children: [
-            Expanded(child: Text(tr('앱 사용량'), style: ts(12, p.ink))),
+            Expanded(child: Text(app.t('sys_network'), style: ts(12, p.ink))),
+            Text('↓ ${fmtSize(app.net.down.round())}/s · ↑ ${fmtSize(app.net.up.round())}/s', style: ts(11.5, p.soft, num: true)),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Row(children: [
+            Expanded(child: Text(tr('앱 사용량'), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12, p.ink))),
             Text('CPU ${v(proc, 'cpu_percent')}% · ${tr('메모리')} ${fmtSize(v(proc, 'rss'))} · ${tr('가동 {n}시간', {'n': (v(app.sys, 'uptime') / 3600).floor()})}', style: ts(11.5, p.soft, num: true)),
           ]),
         ),
@@ -727,13 +737,15 @@ class SetPage extends StatelessWidget {
         final handle = j['handle'], png = base64Decode('${j['png_base64']}');
         if (!context.mounted) return;
         Timer? timer;
-        await sheet(context, app, title: app.t('terabox_method_qr'), width: 300, body: (c, _) {
+        var scanned = false;
+        await sheet(context, app, title: app.t('terabox_method_qr'), width: 320, body: (c, setS) {
           timer ??= Timer.periodic(const Duration(milliseconds: 2500), (t) => app.run(() async {
                 final r = await app.call('POST', '/api/terabox/qr/poll', {'handle': handle});
                 if (r['success'] != true) {
                   t.cancel();
                   throw ApiError('${r['message']}');
                 }
+                if (r['status'] == 'waiting_confirm' && c.mounted) setS(() => scanned = true);
                 if (r['status'] == 'done') {
                   t.cancel();
                   if (r['ndus'] != null) app.cfg['terabox_ndus'] = r['ndus'];
@@ -744,7 +756,16 @@ class SetPage extends StatelessWidget {
           return Column(children: [
             ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(png, width: 190, height: 190)),
             const SizedBox(height: 10),
-            Text(app.t('terabox_qr_step_approve'), textAlign: TextAlign.center, style: ts(12, app.pal.soft, h: 1.5)),
+            Text(app.t(scanned ? 'terabox_qr_confirm' : 'terabox_qr_waiting'), textAlign: TextAlign.center, style: ts(12.5, scanned ? app.pal.good : app.pal.ink, w: FontWeight.w700, h: 1.5)),
+            const SizedBox(height: 10),
+            for (final (n, k) in const [(1, 'terabox_qr_step_scan'), (2, 'terabox_qr_step_approve')])
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: 18, child: Text('$n', style: ts(12, app.pal.ink, w: FontWeight.w700, h: 1.5))),
+                  Expanded(child: Text(app.t(k), style: ts(12, app.pal.soft, h: 1.5))),
+                ]),
+              ),
           ]);
         });
         timer?.cancel();
@@ -903,7 +924,7 @@ class SetPage extends StatelessWidget {
             ]),
             _cap(p, '${app.t('download_accounts_title')} · ${app.t('download_accounts_hint')}'),
             _Rows(pal: p, children: [
-              block('user', app.t('fichier_account_title'), '${app.t('fichier_account_sub')}\n${app.t('fichier_password_hint')}', [
+              block('user', '${app.t('fichier_account_title')} · ${app.t(s('fichier_email').isNotEmpty && s('fichier_password').isNotEmpty ? 'account_saved' : 'account_not_configured')}', '${app.t('fichier_account_sub')}\n${app.t('fichier_password_hint')}', [
                 field(p, app.t('fichier_email_label'), init: s('fichier_email'), width: fw, on: (t) => cfg['fichier_email'] = t),
                 field(p, app.t('fichier_password_label'), init: s('fichier_password'), width: fw, hide: true, on: (t) => cfg['fichier_password'] = t),
                 Btn(app.t('fichier_test_login'), pal: p, onTap: () {
@@ -922,7 +943,7 @@ class SetPage extends StatelessWidget {
                   }),
                 Btn(app.t('fichier_create_account'), pal: p, onTap: () => openUrl('https://1fichier.com/register.pl')),
               ]),
-              block('user', app.t('terabox_account_title'), '${app.t('terabox_account_sub')}\n${app.t('terabox_cookie_intro')}', [
+              block('user', '${app.t('terabox_account_title')} · ${app.t(s('terabox_ndus').isNotEmpty ? 'account_saved' : 'account_not_configured')}', '${app.t('terabox_account_sub')}\n${app.t('terabox_cookie_intro')}', [
                 Btn(app.t('terabox_qr_button'), pal: p, icon: 'view', onTap: () => _qr(context)),
                 field(p, app.t('terabox_ndus_label'), init: s('terabox_ndus'), width: fw, hide: true, on: (t) => cfg['terabox_ndus'] = t),
               ]),

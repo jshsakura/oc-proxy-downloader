@@ -3,12 +3,13 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'grid.dart';
 import 'lang.dart';
 import 'pages.dart';
 import 'ui.dart';
 
 const _order = {'down': 0, 'parse': 0, 'stop': 1, 'wait': 2, 'fail': 3, 'done': 4};
-const _sorts = {'state': '상태', 'date': '요청일', 'name': '파일명', 'prog': '진행률'};
+const _sorts = {'': '처음 차례', 'name': '파일명', 'state': '상태', 'size': '크기', 'prog': '진행률', 'speed': '속도', 'date': '요청일'};
 const _spans = {'all': '전체 기간', 'today': '오늘', '7d': '7일', '30d': '30일', 'custom': '기간 지정'};
 const _sizes = [10, 20, 50, 100];
 
@@ -19,16 +20,21 @@ class Home extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = app.pal, mob = isMob(context), wide = MediaQuery.sizeOf(context).width >= 1180;
+    final p = app.pal, mob = isMob(context), wide = MediaQuery.sizeOf(context).width >= 960;
     final q = app.query.trim().toLowerCase();
     final (from, to) = app.spanRange;
     int cmp(Unit a, Unit b) {
+      int bytes(Unit u) => u.all.fold(0, (n, i) => n + i.total);
       final c = switch (app.sort) {
         'name' => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-        'date' => b.head.asked.compareTo(a.head.asked),
-        'prog' => b.p.compareTo(a.p),
+        'date' => a.head.asked.compareTo(b.head.asked),
+        'prog' => a.p.compareTo(b.p),
+        'size' => bytes(a).compareTo(bytes(b)),
+        'speed' => a.v.compareTo(b.v),
+        'route' => a.route.compareTo(b.route),
         _ => _order[a.st]!.compareTo(_order[b.st]!),
       };
+      if (c != 0 && !app.asc) return -c;
       return c != 0 ? c : b.head.id.compareTo(a.head.id);
     }
 
@@ -51,13 +57,13 @@ class Home extends StatelessWidget {
       for (final t in tabs)
         Padding(
           padding: const EdgeInsets.only(right: 4),
-          child: TabChip(tr(t.$2), pal: p, on: app.filter == t.$1, count: grp(t.$1).length, dot: t.$3, onTap: () => app.refine(() {
+          child: TabChip(tr(t.$2), tight: mob, pal: p, on: app.filter == t.$1, count: grp(t.$1).length, dot: t.$3, onTap: () => app.refine(() {
                 app.filter = t.$1;
                 app.dots.remove(t.$1);
               })),
         ),
     ];
-    final tools = _tools(context, p, rows);
+    final tools = _tools(context, p, rows, mob);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (mob) ...[
         Padding(padding: const EdgeInsets.fromLTRB(4, 2, 4, 10), child: Row(children: [logo, const Spacer(), ..._facts(p)])),
@@ -79,34 +85,38 @@ class Home extends StatelessWidget {
         Row(children: [Expanded(child: _gauge(p, 66, true)), SizedBox(width: gap), Expanded(child: _gauge(p, 66, false))]),
       ],
       SizedBox(height: mob ? 14 : 22),
-      if (MediaQuery.of(context).size.width >= 1360)
-        Row(children: [Expanded(child: SizedBox(height: 36, child: ListView(scrollDirection: Axis.horizontal, children: chips))), const SizedBox(width: 10), ...tools, _find(p, 210)])
-      else if (!mob) ...[
-        Row(children: [Expanded(child: SizedBox(height: 36, child: ListView(scrollDirection: Axis.horizontal, children: chips))), const SizedBox(width: 10), _find(p, 210)]),
+      if (mob) ...[
+        Wrap(runSpacing: 2, children: chips),
         const SizedBox(height: 8),
-        SizedBox(height: 36, child: ListView(scrollDirection: Axis.horizontal, children: tools)),
-      ] else ...[
-        SizedBox(height: 36, child: ListView(scrollDirection: Axis.horizontal, children: chips)),
-        const SizedBox(height: 8),
-        SizedBox(height: 36, child: ListView(scrollDirection: Axis.horizontal, children: [...tools, _find(p, 180)])),
-      ],
+        if (app.selMode)
+          Wrap(runSpacing: 6, children: tools)
+        else
+          Row(children: [Expanded(child: _find(p, double.infinity)), const SizedBox(width: 6), ...tools]),
+      ] else
+        // 탭과 도구가 한 줄에 들어가지 않으면 도구를 다음 줄로 내립니다. 잘리는 것은 없습니다.
+        Wrap(spacing: 12, runSpacing: 8, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Wrap(children: chips),
+          Wrap(runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [...tools, _find(p, 210)]),
+        ]),
       SizedBox(height: gap),
       Expanded(
-        child: rows.isEmpty
-            ? Box(pal: p, radius: 18, child: _blank(p))
-            : SingleChildScrollView(
-                key: ValueKey('${app.filter}-$page-${app.pageSize}'),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Column(children: [
-                    for (final u in rows) ...[
-                      _row(context, u, mob),
-                      if (u.grp && app.open.contains(u.id))
-                        for (final k in u.kids) _kid(context, k, mob),
-                    ],
-                  ]),
-                ),
-              ),
+        child: !mob
+            ? DownGrid(app: app, rows: rows, blank: _blank(p))
+            : rows.isEmpty
+                ? Box(pal: p, radius: 12, child: _blank(p))
+                : SingleChildScrollView(
+                    key: ValueKey('${app.filter}-$page-${app.pageSize}'),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Column(children: [
+                        for (final u in rows) ...[
+                          _row(context, u, mob),
+                          if (u.grp && app.open.contains(u.id))
+                            for (final k in u.kids) _kid(context, k, mob),
+                        ],
+                      ]),
+                    ),
+                  ),
       ),
       if (found.isNotEmpty) _pager(p, mob, page, pages, found.length),
     ]);
@@ -152,7 +162,7 @@ class Home extends StatelessWidget {
     );
   }
 
-  List<Widget> _tools(BuildContext context, Pal p, List<Unit> rows) {
+  List<Widget> _tools(BuildContext context, Pal p, List<Unit> rows, bool mob) {
     if (app.selMode) {
       final n = app.sel.length;
       return [
@@ -171,13 +181,20 @@ class Home extends StatelessWidget {
     final spanKeys = _spans.keys.toList(), sortKeys = _sorts.keys.toList();
     final spanText = app.span == 'custom' ? '${app.spanFrom} ~ ${app.spanTo}' : tr(_spans[app.span]!);
     return [
-      _gapped(menu(p, spanText, [for (final s in _spans.values) tr(s)], (i) {
+      _gapped(menu(p, spanText, mini: mob, [for (final s in _spans.values) tr(s)], (i) {
         if (spanKeys[i] != 'custom') return app.refine(() => app.span = spanKeys[i]);
         _pickSpan(context, p);
       }, icon: 'clock')),
-      _gapped(menu(p, tr(_sorts[app.sort]!), [for (final s in _sorts.values) tr(s)], (i) => app.refine(() => app.sort = sortKeys[i]), icon: 'list')),
-      _tool(p, app.t('select_mode_enter'), 'todo', () => app.set(() => app.selMode = true)),
-      _tool(p, app.auditing == null ? tr('링크 검수') : app.t('action_audit_running'), 'find', app.auditing == null ? () => auditSheet(context, app) : null),
+      // 컴퓨터 화면은 열 제목과 선택 칸이 이 일을 합니다.
+      if (mob) ...[
+        _gapped(menu(p, tr(_sorts[app.sort] ?? '처음 차례'), mini: true, [for (final s in _sorts.values) tr(s)], (i) => app.refine(() {
+              app.sort = sortKeys[i];
+              app.asc = !const ['size', 'prog', 'speed', 'date'].contains(app.sort);
+            }), icon: 'list')),
+        _gapped(Round('todo', pal: p, size: 36, label: app.t('select_mode_enter'), onTap: () => app.set(() => app.selMode = true))),
+        Round('check', pal: p, size: 36, label: tr('링크 검수'), onTap: app.auditing == null ? () => auditSheet(context, app) : null),
+      ] else
+        _tool(p, app.auditing == null ? tr('링크 검수') : app.t('action_audit_running'), 'todo', app.auditing == null ? () => auditSheet(context, app) : null),
     ];
   }
 
@@ -266,11 +283,12 @@ class Home extends StatelessWidget {
   }
 
   Widget _ask(Pal p, bool mob) {
-    final h = hostOf(app.urlC.text);
+    final links = app.urlC.text.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).length;
+    final h = links > 1 ? tr('링크 {n}개', {'n': links}) : hostOf(app.urlC.text);
     final noProxy = app.route == 'proxy' && !app.proxyOk;
     return Box(
       pal: p,
-      radius: 16,
+      radius: 12,
       child: FocusArea(
         node: app.urlF,
         child: SizedBox(
@@ -332,8 +350,8 @@ class Home extends StatelessWidget {
                 padding: EdgeInsets.symmetric(horizontal: mob ? 12 : 16),
                 decoration: BoxDecoration(color: hit, borderRadius: BorderRadius.circular(11)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Ico('down', size: 16, color: deep, spot: deep),
-                  if (!mob) ...[const SizedBox(width: 7), Text(app.t('proxy_add_button'), style: ts(13, deep, w: FontWeight.w700))],
+                  if (app.adding) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: deep)) else const Ico('down', size: 16, color: deep, spot: deep),
+                  if (!mob) ...[const SizedBox(width: 7), Text(app.adding ? tr('추가 중') : app.t('proxy_add_button'), style: ts(13, deep, w: FontWeight.w700))],
                 ]),
               ),
             ),
@@ -368,7 +386,7 @@ class Home extends StatelessWidget {
 
   Widget _speed(Pal p, double h, List<Widget> tail) => Box(
         pal: p,
-        radius: 16,
+        radius: 12,
         color: p.up,
         child: SizedBox(
           height: h,
@@ -415,41 +433,43 @@ class Home extends StatelessWidget {
     final red = proxy && total > 0 ? broken / total : 0.0;
     return Box(
       pal: p,
-      radius: 16,
+      radius: 12,
       child: SizedBox(
         height: h,
         child: Stack(children: [
           Positioned.fill(
-            left: 16,
-            right: 12,
             bottom: 4,
-            child: Row(children: [
-              Expanded(
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Ico(proxy ? 'net' : 'save', size: 15, color: p.soft),
-                    const SizedBox(width: 7),
-                    Flexible(child: Text('$title ${proxy ? '$avail/$total' : '$down/${app.conc}'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(14, p.ink, w: FontWeight.w700, num: true))),
-                  ]),
-                  const SizedBox(height: 4),
-                  Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12, t != null && proxy ? stColor('down', p) : p.soft, num: true)),
-                ]),
-              ),
-              if (fail > 0) ...[
-                Press(
-                  label: tr('실패한 다운로드 다시 시작'),
-                  onTap: () => app.restartFailed(r),
-                  child: Container(
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(color: p.up, borderRadius: BorderRadius.circular(16)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [Ico('retry', size: 13, color: stColor('fail', p), spot: stColor('fail', p)), const SizedBox(width: 5), Text('$fail', style: ts(12.5, stColor('fail', p), w: FontWeight.w700, num: true))]),
+            child: LayoutBuilder(builder: (_, box) {
+              final slim = box.maxWidth < 240;
+              final name = Row(children: [
+                if (!slim) ...[Ico(proxy ? 'net' : 'save', size: 15, color: p.soft), const SizedBox(width: 7)],
+                Flexible(child: Text('$title ${proxy ? '$avail/$total' : '$down/${app.conc}'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(slim ? 13.5 : 14, p.ink, w: FontWeight.w700, num: true))),
+              ]);
+              final line = Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12, t != null && proxy ? stColor('down', p) : p.soft, num: true));
+              final size = slim ? 28.0 : 32.0;
+              final tools = [
+                if (fail > 0)
+                  Press(
+                    label: tr('실패한 다운로드 다시 시작'),
+                    onTap: () => app.restartFailed(r),
+                    child: Container(
+                      height: size,
+                      padding: EdgeInsets.symmetric(horizontal: slim ? 7 : 10),
+                      decoration: BoxDecoration(color: p.up, borderRadius: BorderRadius.circular(9)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [Ico('retry', size: 13, color: stColor('fail', p), spot: stColor('fail', p)), const SizedBox(width: 5), Text('$fail', style: ts(12.5, stColor('fail', p), w: FontWeight.w700, num: true))]),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              if (down + wait > 0) Round('pause', pal: p, size: 32, label: '$title · ${tr('전체 정지')}', onTap: () => app.stopAll(r)),
-            ]),
+                if (fail > 0 && down + wait > 0) SizedBox(width: slim ? 4 : 6),
+                if (down + wait > 0) Round('pause', pal: p, size: size, label: '$title · ${tr('전체 정지')}', onTap: () => app.stopAll(r)),
+              ];
+              // 좁은 카드는 상태 글이 단추 아래 줄을 통째로 씁니다.
+              return Padding(
+                padding: EdgeInsets.only(left: slim ? 12 : 16, right: slim ? 8 : 12),
+                child: slim
+                    ? Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [SizedBox(height: size, child: Row(children: [Expanded(child: name), ...tools])), const SizedBox(height: 2), line])
+                    : Row(children: [Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [name, const SizedBox(height: 4), line])), ...tools]),
+              );
+            }),
           ),
           Positioned(left: 0, right: 0, bottom: 0, height: 4, child: ColoredBox(color: p.up)),
           Positioned(left: 0, right: 0, bottom: 0, height: 4, child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: ratio.clamp(0.0, 1.0), child: ColoredBox(color: proxy ? p.good : hit))),
@@ -458,8 +478,6 @@ class Home extends StatelessWidget {
       ),
     );
   }
-
-  (String, String) _action(String st) => switch (st) { 'stop' => ('play', app.t('action_resume')), 'fail' => ('retry', app.t('action_retry')), 'done' => ('retry', app.t('redownload')), _ => ('pause', app.t('action_pause')) };
 
   /// 줄 바탕이 진행률만큼 차오릅니다.
   Widget _fill(double v, bool live, Pal p, Widget child) => Stack(children: [
@@ -485,25 +503,8 @@ class Home extends StatelessWidget {
         ]),
       );
 
-  /// 비밀번호가 필요한 링크는 재시도할 때 비밀번호를 먼저 묻습니다.
-  void _go(BuildContext context, Unit u) {
-    final i = u.item;
-    if (i == null || i.st != 'fail' || !'${i.note} ${i.action}'.contains('?pwd=')) return app.act(u);
-    sheet(context, app, title: app.t('password_modal_title'), width: 360, body: (c, _) {
-      var v = '';
-      return Row(children: [
-        Expanded(child: field(app.pal, app.t('password_placeholder'), hide: true, on: (t) => v = t)),
-        const SizedBox(width: 8),
-        Btn(app.t('action_retry'), pal: app.pal, onTap: () {
-          Navigator.pop(c);
-          app.actItem(i, password: v.trim());
-        }),
-      ]);
-    });
-  }
-
   Widget _row(BuildContext context, Unit u, bool mob) {
-    final p = app.pal, a = _action(u.st), isOpen = app.open.contains(u.id), picked = app.sel.contains(u.id);
+    final p = app.pal, a = mainAction(app, u), isOpen = app.open.contains(u.id), picked = app.sel.contains(u.id);
     final route = app.t(u.route == 'proxy' ? 'proxy_title' : 'local_title');
     final meta = [if (mob) route, u.host, u.size, if (u.note.isNotEmpty) u.note].where((s) => s.isNotEmpty).join(' · ');
     final line = Padding(
@@ -530,31 +531,12 @@ class Home extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTap: app.selMode ? null : () => detail(context, app, u),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(u.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(mob ? 13.5 : 14, p.ink, w: FontWeight.w700, h: 1.3)),
+              MidText(u.name, ts(13.5, p.ink, w: FontWeight.w700, h: 1.3)),
               const SizedBox(height: 3),
               Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(mob ? 11.5 : 12, u.st == 'fail' ? stColor('fail', p) : p.soft, h: 1.3)),
             ]),
           ),
         ),
-        if (!mob) ...[
-          SizedBox(width: 100, child: Text(u.req, textAlign: TextAlign.right, style: ts(12, p.soft, num: true))),
-          const SizedBox(width: 18),
-          Press(
-            label: tr(u.route == 'proxy' ? '로컬 모드로 전환' : '프록시 모드로 전환'),
-            onTap: u.st == 'done' ? null : () => app.toggleRoute(u),
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 74),
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(color: u.st == 'done' ? Colors.transparent : p.up, borderRadius: BorderRadius.circular(14)),
-              child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-                Ico(u.route == 'proxy' ? 'net' : 'save', size: 13, color: p.soft),
-                const SizedBox(width: 5),
-                Text(route, style: ts(12, u.st == 'done' ? p.soft : p.ink, w: FontWeight.w700)),
-              ]),
-            ),
-          ),
-        ],
         _state(u.st, u.p, u.v, p, mob ? 68 : 92),
         SizedBox(width: mob ? 8 : 16),
         if (u.grp)
@@ -564,14 +546,9 @@ class Home extends StatelessWidget {
             onTap: () => app.set(() => isOpen ? app.open.remove(u.id) : app.open.add(u.id)),
             child: SizedBox(width: 32, height: 34, child: Center(child: AnimatedRotation(turns: isOpen ? 0 : .5, duration: const Duration(milliseconds: 200), child: Ico('up', size: 15, color: p.soft)))),
           )
-        else if (!mob)
-          const SizedBox(width: 32),
-        if (!mob) const SizedBox(width: 4),
-        Round(a.$1, pal: p, size: 34, label: a.$2, onTap: () => _go(context, u)),
-        if (!mob) ...[
-          const SizedBox(width: 8),
-          Round('trash', pal: p, size: 34, label: app.t('action_delete'), onTap: () => askDelete(context, app, u)),
-        ],
+        else
+          const SizedBox.shrink(),
+        Round(a.$1, pal: p, size: 34, label: a.$2, onTap: () => actOn(context, app, u)),
       ]),
     );
     return GestureDetector(
@@ -592,7 +569,7 @@ class Home extends StatelessWidget {
   }
 
   Widget _kid(BuildContext context, Item i, bool mob) {
-    final p = app.pal, a = _action(i.st), one = app.single(i);
+    final p = app.pal, one = app.single(i), a = mainAction(app, one);
     return Container(
       margin: const EdgeInsets.only(bottom: 2),
       color: Color.lerp(p.bg, p.card, .55),
@@ -608,7 +585,7 @@ class Home extends StatelessWidget {
         ),
         _state(i.st, i.p, i.v, p, mob ? 68 : 92),
         SizedBox(width: mob ? 10 : 54),
-        Round(a.$1, pal: p, size: 30, label: a.$2, onTap: () => _go(context, one)),
+        Round(a.$1, pal: p, size: 30, label: a.$2, onTap: () => actOn(context, app, one)),
       ]),
     );
   }

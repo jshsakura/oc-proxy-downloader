@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -75,7 +77,7 @@ class _PressState extends State<Press> {
 
 /// 테두리 없는 둥근 타일입니다.
 class Box extends StatelessWidget {
-  const Box({super.key, required this.pal, required this.child, this.color, this.radius = 16, this.padding});
+  const Box({super.key, required this.pal, required this.child, this.color, this.radius = 12, this.padding});
   final Pal pal;
   final Widget child;
   final Color? color;
@@ -103,18 +105,60 @@ class Round extends StatelessWidget {
   final bool solid;
 
   @override
-  Widget build(BuildContext context) => Press(
+  Widget build(BuildContext context) => label == null ? _button() : Tooltip(message: label!, waitDuration: const Duration(milliseconds: 400), excludeFromSemantics: true, child: _button());
+
+  Widget _button() => Press(
         onTap: onTap,
         label: label,
         scale: .88,
         child: Container(
           width: size,
           height: size,
-          decoration: BoxDecoration(color: solid ? pal.ink : pal.up, shape: BoxShape.circle),
+          decoration: BoxDecoration(color: solid ? pal.ink : pal.up, borderRadius: BorderRadius.circular(size * .28)),
           alignment: Alignment.center,
           child: Transform.rotate(angle: turn * 6.283185, child: Ico(icon, size: size * .46, color: solid ? pal.bg : pal.ink, spot: solid ? pal.bg : hit)),
         ),
       );
+}
+
+/// 자리가 모자라면 가운데를 줄입니다. 파일 이름은 끝의 버전과 확장자가 보여야 구분됩니다.
+class MidText extends StatelessWidget {
+  const MidText(this.text, this.style, {super.key});
+  final String text;
+  final TextStyle style;
+  static final _memo = <(String, int), String>{};
+
+  String _fit(double width) {
+    final tp = TextPainter(textDirection: TextDirection.ltr, maxLines: 1);
+    bool ok(String s) {
+      tp.text = TextSpan(text: s, style: style);
+      tp.layout();
+      return tp.width <= width;
+    }
+
+    if (ok(text)) return text;
+    final c = text.characters.toList();
+    var lo = 2, hi = c.length - 1, best = '…';
+    while (lo <= hi) {
+      final n = (lo + hi) ~/ 2, tail = min(n - 1, max(12, (n * .45).floor()));
+      final s = '${c.take(n - tail).join()}…${c.skip(c.length - tail).join()}';
+      if (ok(s)) {
+        best = s;
+        lo = n + 1;
+      } else {
+        hi = n - 1;
+      }
+    }
+    tp.dispose();
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) {
+        if (_memo.length > 800) _memo.clear();
+        final s = _memo.putIfAbsent((text, box.maxWidth.floor()), () => _fit(box.maxWidth));
+        return Text(s, maxLines: 1, softWrap: false, overflow: TextOverflow.clip, semanticsLabel: text, style: style);
+      });
 }
 
 /// 작은 라벨입니다.
@@ -138,7 +182,8 @@ class Tag extends StatelessWidget {
 
 /// 쉽캣 탭입니다. 고른 것만 면과 테두리가 생기고 끝에 상태 점이 붙습니다.
 class TabChip extends StatelessWidget {
-  const TabChip(this.text, {super.key, required this.pal, required this.on, this.count, this.dot, this.onTap});
+  const TabChip(this.text, {super.key, required this.pal, required this.on, this.count, this.dot, this.onTap, this.tight = false});
+  final bool tight;
   final String text;
   final Pal pal;
   final bool on;
@@ -151,8 +196,8 @@ class TabChip extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 13),
+          height: tight ? 32 : 36,
+          padding: EdgeInsets.symmetric(horizontal: tight ? 9 : 13),
           decoration: BoxDecoration(
             color: on ? pal.card : Colors.transparent,
             border: Border.all(color: on ? pal.up : Colors.transparent),
@@ -261,8 +306,8 @@ class HostIcon extends StatelessWidget {
 }
 
 /// 눌러서 고르는 단추입니다.
-Widget menu(Pal p, String cur, List<String> opts, ValueChanged<int> on, {String? icon, Color? back, double maxWidth = 260}) => PopupMenuButton<int>(
-      tooltip: '',
+Widget menu(Pal p, String cur, List<String> opts, ValueChanged<int> on, {String? icon, Color? back, double maxWidth = 260, bool mini = false}) => PopupMenuButton<int>(
+      tooltip: mini ? cur : '',
       color: p.up,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(maxHeight: 420, minWidth: 120, maxWidth: 460),
@@ -272,13 +317,15 @@ Widget menu(Pal p, String cur, List<String> opts, ValueChanged<int> on, {String?
       child: Container(
         height: 36,
         constraints: BoxConstraints(maxWidth: maxWidth),
-        padding: const EdgeInsets.symmetric(horizontal: 13),
+        padding: EdgeInsets.symmetric(horizontal: mini ? 10 : 13),
         decoration: BoxDecoration(color: back ?? p.card, borderRadius: BorderRadius.circular(12)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (icon != null) ...[Ico(icon, size: 14, color: p.soft), const SizedBox(width: 7)],
-          Flexible(child: Text(cur, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12.5, p.ink, w: FontWeight.w700))),
-          const SizedBox(width: 7),
-          RotatedBox(quarterTurns: 2, child: Ico('up', size: 12, color: p.soft)),
+          if (icon != null) ...[Ico(icon, size: mini ? 16 : 14, color: mini ? p.ink : p.soft), if (!mini) const SizedBox(width: 7)],
+          if (!mini) ...[
+            Flexible(child: Text(cur, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12.5, p.ink, w: FontWeight.w700))),
+            const SizedBox(width: 7),
+            RotatedBox(quarterTurns: 2, child: Ico('up', size: 12, color: p.soft)),
+          ],
         ]),
       ),
     );

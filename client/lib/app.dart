@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'engine_error.dart';
+import 'grid.dart';
 import 'lang.dart';
 import 'plat.dart';
 
@@ -47,6 +48,43 @@ String fmtSize(num b) {
   return '${v.toStringAsFixed(v >= 100 || k < 2 ? 0 : 1)} ${u[k]}';
 }
 
+String fmtSpeed(double mb) => mb >= 1 || mb <= 0 ? '${mb.toStringAsFixed(1)} MB/s' : '${(mb * 1024).toStringAsFixed(0)} KB/s';
+
+/// 지금부터 그 시각까지 남은 초입니다. 시각이 없거나 지났으면 0 입니다.
+int secondsTo(String iso) {
+  final at = DateTime.tryParse(iso);
+  return at == null ? 0 : max(0, at.difference(DateTime.now()).inSeconds);
+}
+
+String _day(String iso) {
+  final at = DateTime.parse(iso).toLocal(), now = DateTime.now();
+  final n = DateTime(at.year, at.month, at.day).difference(DateTime(now.year, now.month, now.day)).inHours / 24;
+  return n.round() == 0 ? tr('오늘') : n.round() == 1 ? tr('내일') : tr('{n}일 뒤', {'n': n.round()});
+}
+
+/// 오늘이면 시각만, 다른 날이면 날까지 적습니다.
+String _clock(String iso) {
+  final at = DateTime.parse(iso).toLocal(), day = _day(iso);
+  final time = '${'${at.hour}'.padLeft(2, '0')}:${'${at.minute}'.padLeft(2, '0')}';
+  return day == tr('오늘') ? time : '$day $time';
+}
+
+/// 엔진이 스스로 다시 시도하는 횟수의 한도입니다.
+const _retryLimits = {'transient': 2, 'slot_busy': 4};
+
+/// 실패를 사용자가 할 수 있는 일에 따라 나눕니다. 여기에 없는 까닭만 빨간 '실패' 로 남습니다.
+const _failGroups = {
+  'source_unconfirmed': ('failed_source_gone', 'gone'),
+  'dead': ('failed_source_gone', 'gone'),
+  'auth_required': ('failed_needs_human', 'human'),
+  'slot_busy': ('failed_wait', 'wait'),
+  'rate_limited': ('failed_wait', 'wait'),
+  'daily_quota': ('failed_wait', 'wait'),
+  'blocked': ('failed_host_refused', 'refused'),
+  'proxy_blocked': ('failed_host_refused', 'refused'),
+  'cloudflare': ('failed_host_refused', 'refused'),
+};
+
 String fmtDate(String? iso) => iso == null || iso.length < 16 ? '' : iso.substring(5, 16).replaceFirst('T', ' ');
 
 /// 서버의 다운로드 한 건입니다.
@@ -57,7 +95,10 @@ class Item {
   double p = 0, v = 0;
   int total = 0, got = 0, tries = 0, wait = 0;
   int? queue;
-  String retryAt = '', action = '';
+  String retryAt = '', action = '', quotaAt = '';
+
+  /// 자동 재시도가 잡혀 있는지 봅니다. 줄을 서서 기다리는 것도 들어갑니다.
+  bool get retrying => (raw == 'failed' || raw == 'pending') && secondsTo(retryAt) > 0;
   String get req => fmtDate(asked);
 
   /// 서버가 보낸 값 가운데 들어 있는 것만 덮어씁니다. 실시간 이벤트는 일부 값만 보냅니다.
@@ -93,7 +134,8 @@ class Item {
       action = ls.skip(1).join(' ').replaceFirst(RegExp(r'^조치:\s*'), '');
     }
     if (j.containsKey('next_retry_at')) retryAt = j['next_retry_at'] == null ? '' : '${j['next_retry_at']}';
-    if (st != 'fail') retryAt = '';
+    if (st != 'fail' && raw != 'pending') retryAt = '';
+    if (j.containsKey('quota_frees_at')) quotaAt = s('quota_frees_at') ?? '';
     if (st != 'fail' && j.containsKey('error_message') && j['error_message'] == null) note = '';
   }
 
@@ -186,7 +228,8 @@ class App extends ChangeNotifier {
   String route = 'local';
   String filter = 'all';
   String query = '';
-  String sort = 'state';
+  /// 빈 글자면 받는 중인 것이 위로 오는 처음 차례입니다.
+  String sort = '';
   bool inbox = false, selMode = false, askPw = false;
   int unread = 0;
   final sel = <String>{};
@@ -211,6 +254,93 @@ class App extends ChangeNotifier {
   ({String proxy, String step, int cur, int total})? trying;
   ({int done, int total})? auditing;
   bool proxyOk = false;
+
+  /// 검수를 기다리는 다운로드의 번호입니다.
+  final audits = <int>{};
+
+  /// 줄마다 최근 16초의 속도입니다.
+  final speeds = <int, List<double>>{};
+
+  /// 링크를 추가하는 중입니다.
+  bool adding = false;
+  bool asc = true;
+  List<String> colOrder = _loadOrder();
+  final Map<String, double> _colW = _loadWidths();
+
+  static List<String> _loadOrder() {
+    final l = (readPref('colOrder') ?? '').split(',').where(gridCols.containsKey).toSet();
+    return [...l, for (final k in gridCols.keys) if (!l.contains(k)) k];
+  }
+
+  static Map<String, double> _loadWidths() => {
+        for (final e in (readPref('colWidth') ?? '').split(','))
+          if (e.contains(':') && double.tryParse(e.split(':')[1]) != null) e.split(':')[0]: double.parse(e.split(':')[1]),
+      };
+
+  double colWidth(String k) => _colW[k] ?? gridCols[k]!.$2;
+  void sizeCol(String k, double w) => set(() => _colW[k] = w);
+  void saveCols() {
+    writePref('colWidth', [for (final e in _colW.entries) '${e.key}:${e.value.round()}'].join(','));
+    writePref('colOrder', colOrder.join(','));
+  }
+
+  void moveCol(String from, String to) {
+    if (from == to) return;
+    final back = colOrder.indexOf(from) > colOrder.indexOf(to);
+    final l = [...colOrder]..remove(from);
+    l.insert(l.indexOf(to) + (back ? 0 : 1), from);
+    set(() => colOrder = l);
+    saveCols();
+  }
+
+  /// 같은 제목을 누를 때마다 오름차순, 내림차순, 처음 차례로 돌아갑니다.
+  void sortBy(String k) => refine(() {
+        if (sort != k) {
+          sort = k;
+          asc = true;
+        } else if (asc) {
+          asc = false;
+        } else {
+          sort = '';
+          asc = true;
+        }
+      });
+
+  void pick(VoidCallback f) => set(() {
+        f();
+        selMode = sel.isNotEmpty;
+      });
+
+  /// 상태 문구와 색의 갈래입니다.
+  (String, String) stateOf(Item i) {
+    if (audits.contains(i.id)) return (t('action_audit_running'), 'down');
+    final left = secondsTo(i.retryAt), far = left >= 3600, again = i.retrying, quota = i.kind == 'daily_quota' && again;
+    if (i.wait > 0 && (i.st == 'wait' || i.st == 'parse')) return ('${t('download_waiting_time')} (${mmss(i.wait)})', 'wait');
+    if (again && (i.queue ?? 0) > 1) return (far ? t('download_queue_position_at', {'when': _day(i.retryAt), 'n': i.queue}) : t('download_queue_position', {'n': i.queue}), 'wait');
+    if (quota) return (secondsTo(i.quotaAt) > 0 ? t('download_quota_frees', {'when': _clock(i.quotaAt)}) : '${t('download_quota_check')} (${mmss(left)})', 'wait');
+    if (again && far) return (t('download_retry_at', {'when': _clock(i.retryAt)}), 'wait');
+    if (again) {
+      final limit = _retryLimits[i.kind];
+      return ('${t('download_retry_pending')}${limit != null && i.tries > 0 ? ' ${i.tries}/$limit' : ''} (${mmss(left)})', 'wait');
+    }
+    if (i.st == 'fail') {
+      final g = _failGroups[i.kind];
+      return (t(g?.$1 ?? 'download_failed'), g?.$2 ?? 'fail');
+    }
+    if (i.st == 'wait' && (i.queue ?? 0) > 1) return (t('download_queue_position', {'n': i.queue}), 'wait');
+    return (t('download_${i.raw}'), i.st);
+  }
+
+  /// 상태에 마우스를 올렸을 때 나오는 자세한 설명입니다.
+  String stateTip(Item i) {
+    final again = i.retrying;
+    if (again && (i.queue ?? 0) > 1) return t('queue_position_tooltip');
+    return [
+      if (i.note.isNotEmpty) i.note else stateOf(i).$1,
+      if (i.st == 'fail' && i.action.isNotEmpty) i.action,
+      if (again) '${t('retry_cooldown', {'when': _clock(i.retryAt)})}${i.tries > 0 ? ' (${i.tries})' : ''}' else if (i.st == 'fail' && i.tries > 0) t('retry_exhausted'),
+    ].join('\n');
+  }
 
   /// 복사하거나 끌어다 놓은 것에서 찾아 아직 받지 않은 링크입니다.
   List<String> offer = [];
@@ -378,7 +508,7 @@ class App extends ChangeNotifier {
       throw ApiError(tr('로그인이 필요합니다.'));
     }
     if (res.statusCode == 401) throw ApiError(t('login_failed'));
-    if (res.statusCode >= 400) throw ApiError(j is Map && j['detail'] != null ? '${j['detail']}' : '${tr('서버 오류')} (HTTP ${res.statusCode})');
+    if (res.statusCode >= 400) throw ApiError(j is Map && j['detail'] != null ? t('${j['detail']}') : '${tr('서버 오류')} (HTTP ${res.statusCode})');
     return j;
   }
 
@@ -569,6 +699,12 @@ class App extends ChangeNotifier {
   int _n = 0;
   void _tick() {
     hist = [...hist.skip(1), speed];
+    speeds.removeWhere((id, _) => _items[id]?.st != 'down');
+    for (final i in _items.values.where((i) => i.st == 'down')) {
+      final l = speeds[i.id] ??= [];
+      l.add(i.v);
+      if (l.length > 16) l.removeAt(0);
+    }
     for (final i in _items.values) {
       if (i.wait > 0) i.wait--;
     }
@@ -631,10 +767,27 @@ class App extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 앞서 받은 값과 견주어 네트워크 속도(초당 바이트)를 셈합니다.
+  ({double down, double up}) net = (down: 0, up: 0);
+  ({num recv, num sent, DateTime at})? _netLast;
+  void _netTick() {
+    final n = sys['network'];
+    if (n is! Map) return;
+    final now = DateTime.now(), last = _netLast;
+    final recv = (n['bytes_recv'] as num?) ?? 0, sent = (n['bytes_sent'] as num?) ?? 0;
+    if (last != null) {
+      final s = now.difference(last.at).inMilliseconds / 1000;
+      if (s < .5) return;
+      net = (down: max(0, (recv - last.recv) / s), up: max(0, (sent - last.sent) / s));
+    }
+    _netLast = (recv: recv, sent: sent, at: now);
+  }
+
   Future<void> loadSide() async {
     try {
       px = await call('GET', '/api/proxy-status') as Map<String, dynamic>;
       sys = await call('GET', '/api/system/stats') as Map<String, dynamic>;
+      _netTick();
       if (ver.isEmpty) ver = await call('GET', '/api/version') as Map<String, dynamic>;
       online = true;
     } on ApiError {
@@ -689,14 +842,26 @@ class App extends ChangeNotifier {
         loadProxy();
       case 'audit_progress':
         final done = (d['done'] ?? d['processed'] ?? 0) as num, total = (d['total'] ?? 0) as num;
+        final counts = (d['counts'] as Map?) ?? d as Map, item = d['item'];
+        if (item is Map) {
+          final id = int.tryParse('${item['id']}');
+          audits.remove(id);
+          _items[id]?.apply({'failure_kind': item['failure_kind'], if (item.containsKey('next_retry_at')) 'next_retry_at': item['next_retry_at']});
+        }
         final fin = d['finished'] == true || d['status'] == 'done' || (total > 0 && done >= total);
         auditing = fin ? null : (done: done.toInt(), total: total.toInt());
         if (fin) {
-          say(t('audit_done', {'alive': d['alive'] ?? 0, 'dead': d['dead'] ?? 0, 'other': d['other'] ?? 0}), 'ok');
+          audits.clear();
+          final alive = (counts['alive'] as num?) ?? 0, dead = (counts['dead'] as num?) ?? 0;
+          say(t('audit_done', {'alive': alive, 'dead': dead, 'other': max<num>(0, total - alive - dead)}), 'ok');
           _later();
         }
       case 'probe_result':
-        say('${tr('검수 결과')}: ${d['filename'] ?? _items[int.tryParse('${d['id']}')]?.name ?? d['id']} · ${t('kind_${d['kind'] ?? 'unknown'}')}', d['alive'] == false ? 'fail' : 'ok');
+        final id = int.tryParse('${d['id']}'), it = _items[id], kind = '${d['kind'] ?? 'unknown'}';
+        audits.remove(id);
+        it?.apply({'failure_kind': d['failure_kind'], if ((d as Map).containsKey('next_retry_at')) 'next_retry_at': d['next_retry_at']});
+        final told = switch (kind) { 'alive' => t('probe_alive_message'), 'dead' => t('probe_dead_message'), _ => '${d['summary'] ?? t('kind_$kind')}' };
+        say('${it == null ? tr('검수 결과') : nameOf(it)}: $told', kind == 'alive' ? 'ok' : kind == 'dead' ? 'fail' : 'info');
         _later();
       case 'download_deleted' || 'downloads_bulk_deleted':
         final ids = d is Map && d['ids'] is List ? (d['ids'] as List).map((e) => int.parse('$e')) : [int.tryParse('${d is Map ? d['id'] : d}') ?? -1];
@@ -737,9 +902,16 @@ class App extends ChangeNotifier {
 
   List<Unit> units() => _unitsMemo ??= _group();
 
+  /// 파일명입니다. 아직 모르면 지금 상태와 링크를 함께 보여 줍니다.
+  String nameOf(Item i) {
+    if (i.name.isNotEmpty) return i.name;
+    final why = t(switch (i.st) { 'wait' => i.raw == 'pending' ? 'file_name_queued' : 'file_name_fetching', 'done' => 'file_name_unresolved', 'fail' || 'stop' => 'file_name_failed', _ => 'file_name_fetching' });
+    return i.url.isEmpty ? why : '$why · ${i.url.replaceFirst(RegExp(r'^https?://(www\.)?'), '')}';
+  }
+
   Unit single(Item i) => Unit()
     ..id = '${i.id}'
-    ..name = i.name.isEmpty ? (i.url.isEmpty ? tr('파일명 확인 중') : i.url) : i.name
+    ..name = nameOf(i)
     ..host = i.host
     ..route = i.route
     ..st = i.st
@@ -845,7 +1017,9 @@ class App extends ChangeNotifier {
   }
 
   void actItem(Item i, {String? password}) {
-    if (['down', 'parse', 'wait'].contains(i.st)) {
+    if (i.retrying) {
+      run(() => _each([i], (x) => '/api/downloads/stop/${x.id}'), ok: tr('자동 재시도를 취소했습니다.'));
+    } else if (['down', 'parse', 'wait'].contains(i.st)) {
       run(() => _each([i], (x) => '/api/downloads/stop/${x.id}'), ok: '${t('action_pause')}: ${i.name}');
     } else if (i.st == 'stop') {
       run(() => _each([i], (x) => '/api/downloads/start/${x.id}'), ok: '${t('action_resume')}: ${i.name}');
@@ -893,7 +1067,12 @@ class App extends ChangeNotifier {
   Future<void> add() async {
     final ls = urlC.text.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
     if (ls.isEmpty) return say(tr('다운로드 링크를 입력하세요.'), 'fail', false);
-    if (await addLinks(ls, pwC.text) == 0) return;
+    if (adding) return;
+    set(() => adding = true);
+    final n = await addLinks(ls, pwC.text);
+    adding = false;
+    notifyListeners();
+    if (n == 0) return;
     urlC.clear();
     pwC.clear();
     askPw = false;
@@ -950,10 +1129,15 @@ class App extends ChangeNotifier {
   void audit(Map<String, dynamic> body) => run(() async {
         final j = await call('POST', '/api/downloads/audit', body);
         final n = j is Map ? (j['total'] ?? j['count'] ?? 0) : 0;
+        if (n != 0 && body['ids'] is List) audits.addAll((body['ids'] as List).cast<int>());
         say(n == 0 ? t('audit_no_targets') : t('audit_started', {'total': n}), 'info');
       });
 
-  void probe(Item i) => run(() => call('POST', '/api/downloads/${i.id}/probe'), ok: '${tr('검수 요청')}: ${i.name}');
+  Future<void> probe(Item i) async {
+    set(() => audits.add(i.id));
+    final ok = await run(() => call('POST', '/api/downloads/${i.id}/probe'), ok: '${tr('검수 요청')}: ${i.name}');
+    if (!ok) set(() => audits.remove(i.id));
+  }
 
   void addProxy(String addr, [String desc = '']) {
     if (addr.trim().isEmpty) return say(tr('프록시 주소를 입력하세요.'), 'fail', false);

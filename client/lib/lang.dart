@@ -200,4 +200,11 @@ const _en = {
   '컴퓨터를 켤 때 시작': 'Start with the computer',
   '트레이 아이콘에서 다시 열거나 끌 수 있습니다.': 'Reopen or quit it from the tray icon.',
   '파일 열기': 'Open file',
+  '내일': 'tomorrow',
+  '{n}일 뒤': 'in {n} days',
+  '링크 {n}개': '{n} links',
+  '추가 중': 'Adding',
+  '처음 차례': 'Default order',
+  '크기': 'Size',
+  '속도': 'Speed',
 };
