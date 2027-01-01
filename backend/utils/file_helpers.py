@@ -5,6 +5,7 @@ Common download utility functions
 
 from core import cancel_signal
 from core import db_async
+from core.background import spawn
 from core import live_progress
 import asyncio
 import errno
@@ -271,7 +272,7 @@ async def download_file_content(response, file_path, initial_size, total_size, r
                                     loop = asyncio.get_event_loop()
                                     if loop.is_running():
                                         for download in pending_downloads:
-                                            loop.create_task(sse_manager.broadcast_message("status_update", {
+                                            spawn(sse_manager.broadcast_message("status_update", {
                                                 "id": download.id,
                                                 "status": "stopped",
                                                 "message": "디스크 용량 부족으로 인한 자동 정지"
@@ -313,7 +314,7 @@ async def download_file_content(response, file_path, initial_size, total_size, r
 
                             loop = asyncio.get_event_loop()
                             if loop.is_running():
-                                loop.create_task(sse_manager.broadcast_message("status_update", {
+                                spawn(sse_manager.broadcast_message("status_update", {
                                     "id": req.id,
                                     "status": "stopped",
                                     "progress": round((downloaded / total_size * 100), 1) if total_size > 0 else 0,
@@ -450,7 +451,7 @@ async def send_progress_update(downloaded, total_size, last_update_size, req, db
 
         loop = asyncio.get_event_loop()
         if loop.is_running():
-            loop.create_task(sse_manager.broadcast_message("status_update", sse_data))
+            spawn(sse_manager.broadcast_message("status_update", sse_data))
     except Exception as sse_error:
         print(f"[WARNING] SSE 진행률 전송 실패: {sse_error}")
     

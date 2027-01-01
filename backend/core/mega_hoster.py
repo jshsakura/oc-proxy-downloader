@@ -18,13 +18,15 @@ import asyncio
 import os
 import random
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Optional, Tuple
+from contextlib import aclosing
+from typing import AsyncIterator, Awaitable, Callable, Optional, Tuple
 from urllib.parse import urlparse
 
 import aiohttp
 from Crypto.Cipher import AES
 from Crypto.Util import Counter
 
+from core.lanes import MIN_SPLIT_SIZE, SEGMENT, ordered
 from core.throttle import throttle
 from core.mega_crypto import (
     A32,
@@ -39,8 +41,12 @@ from core.mega_crypto import (
 
 MEGA_API_URL = "https://g.api.mega.co.nz/cs"
 
+# As many as MEGA's own web page opens for one file.
+MEGA_LANES = 4
+
 # Stream read timeout per socket read (the overall transfer has no total cap).
 _SOCK_READ_TIMEOUT = 120
+_READ_SIZE = 256 * 1024
 
 # MEGA API error codes (negative ints). Dead = retrying is pointless; the rest
 # are temporary (congestion / quota / expired URL) and worth a later retry.
@@ -195,18 +201,6 @@ class _ChainedCbcMac:
         return (m[0] ^ m[1], m[2] ^ m[3])
 
 
-async def _read_exact(stream: aiohttp.StreamReader, n: int) -> bytes:
-    """Read exactly ``n`` bytes (or fewer only at EOF) — chunk boundaries must
-    line up with MEGA's for the MAC to validate."""
-    buf = bytearray()
-    while len(buf) < n:
-        part = await stream.read(n - len(buf))
-        if not part:
-            break
-        buf.extend(part)
-    return bytes(buf)
-
-
 class MegaStreamCut(IOError):
     """The body ended before the file did."""
 
@@ -223,7 +217,8 @@ class MegaTransfer:
     after a restart ``load`` rebuilds it from the ``.part``.
     """
 
-    def __init__(self, info: MegaFileInfo, dest_path: str):
+    def __init__(self, info: MegaFileInfo, dest_path: str, lanes: int = 1):
+        self.lanes = lanes
         self.info = info
         self.dest_path = dest_path
         self._chunks = list(get_chunks(info.size))
@@ -271,12 +266,12 @@ class MegaTransfer:
             raise MegaIntegrityError("MEGA 파일 무결성 검증 실패 (MAC 불일치; 부분 파일 보존)")
         return self.done
 
-    async def _fetch(self, session, on_progress, is_cancelled) -> None:
+    async def _request(self, session, start: int, end: int) -> AsyncIterator[bytes]:
         size = self.info.size
         url = self.info.download_url
-        if self.done:
+        if (start, end) != (0, size):
             # MEGA's own clients name the range in the path, not in a header.
-            url = f"{url}/{self.done}-{size - 1}"
+            url = f"{url}/{start}-{end - 1}"
         async with session.get(
             url,
             timeout=aiohttp.ClientTimeout(total=None, connect=60, sock_read=_SOCK_READ_TIMEOUT),
@@ -287,25 +282,49 @@ class MegaTransfer:
                 if error.status == 509:  # the bandwidth quota of this IP is spent
                     raise MegaApiError(-17) from error
                 raise
-            if self.done and response.headers.get("Content-Length") != str(size - self.done):
+            if (start, end) != (0, size) and response.headers.get("Content-Length") != str(end - start):
                 raise MegaStreamCut("MEGA 이어받기 위치가 다릅니다: 전송이 중간에 끊겼습니다")
-            cipher = self._cipher()
+            while part := await response.content.read(_READ_SIZE):
+                yield part
+
+    def _parts(self):
+        """Whole MAC chunks joined into pieces worth a request of their own."""
+        start = end = self.done
+        for offset, length in self._chunks[self._index:]:
+            end = offset + length
+            if end - start >= SEGMENT:
+                yield start, end
+                start = end
+        if end > start:
+            yield start, end
+
+    async def _fetch(self, session, on_progress, is_cancelled) -> None:
+        size = self.info.size
+        if self.lanes > 1 and size - self.done >= MIN_SPLIT_SIZE:
+            stream = ordered(
+                list(self._parts()), lambda start, end: self._request(session, start, end), self.lanes)
+        else:
+            stream = self._request(session, self.done, size)
+        cipher = self._cipher()
+        held = bytearray()
+        async with aclosing(stream) as body:
             with open(self.dest_path, "r+b" if self.done else "wb") as out:
                 out.seek(self.done)
                 out.truncate()
-                for _offset, length in self._chunks[self._index:]:
+                async for data in body:
                     if is_cancelled():
                         raise asyncio.CancelledError()
-                    encrypted = await _read_exact(response.content, length)
-                    if len(encrypted) != length:
-                        raise MegaStreamCut(
-                            f"MEGA 전송이 중간에 끊겼습니다: {self.done + len(encrypted)}/{size}"
-                        )
-                    plain = cipher.decrypt(encrypted)
-                    out.write(plain)
-                    self._mac.update(plain)
-                    self._index += 1
-                    self.done += length
-                    await throttle.wait(length)
-                    if on_progress:
-                        await on_progress(self.done, size)
+                    held += data
+                    while self._index < len(self._chunks) and len(held) >= self._chunks[self._index][1]:
+                        length = self._chunks[self._index][1]
+                        plain = cipher.decrypt(bytes(held[:length]))
+                        del held[:length]
+                        out.write(plain)
+                        self._mac.update(plain)
+                        self._index += 1
+                        self.done += length
+                        await throttle.wait(length)
+                        if on_progress:
+                            await on_progress(self.done, size)
+        if self.done < size:
+            raise MegaStreamCut(f"MEGA 전송이 중간에 끊겼습니다: {self.done + len(held)}/{size}")

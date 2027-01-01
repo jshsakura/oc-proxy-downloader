@@ -1,7 +1,9 @@
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import DatabaseError
 from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import sessionmaker
 import os
+import time
 from pathlib import Path
 
 # A running download commits progress constantly. Under the default rollback
@@ -87,4 +89,27 @@ def get_db():
     try:
         yield db
     finally:
-        db.close() 
+        db.close()
+
+
+def set_broken_database_aside() -> bool:
+    """Start with an empty list when the database file is beyond reading.
+
+    A power cut can leave it that way, and the app would then fail on every start.
+    The file is renamed, never deleted. True when there was something to rename.
+    """
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SELECT count(*) FROM sqlite_master").scalar()
+        return False
+    except DatabaseError as error:
+        if not any(mark in str(error).lower() for mark in ("malformed", "not a database")):
+            raise
+        print(f"[ERROR] 데이터베이스가 손상되어 따로 보관하고 새로 만듭니다: {error.orig}")
+    engine.dispose()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for suffix in ("", "-wal", "-shm"):
+        part = DB_PATH.with_name(DB_PATH.name + suffix)
+        if part.exists():
+            part.rename(part.with_name(f"{DB_PATH.stem}.broken-{stamp}.db{suffix}"))
+    return True

@@ -236,8 +236,8 @@ class _LineState extends State<_Line> {
     final items = <(String, VoidCallback)>[
       (a.$2, () => actOn(context, app, u)),
       if (x != null && x.$2 != a.$2) (x.$2, x.$3),
-      if (saved && (out || !u.grp)) (tr(out ? '푼 것 열기' : '파일 열기'), () => openFile(place)),
-      if (saved) (tr('폴더 열기'), () => reveal(place)),
+      if (saved && (out || !u.grp)) (tr(out ? '푼 것 열기' : '파일 열기'), () => app.tell(openFile(place))),
+      if (saved) (tr('폴더 열기'), () => app.tell(reveal(place))),
       (app.t('copy_download_link'), () => copyLink(app, u)),
       (app.t('action_details'), () => detail(context, app, u)),
       if (!u.grp) (tr('이 링크 검수'), () => app.probe(i)),

@@ -15,10 +15,11 @@ import datetime
 import json
 import re
 import traceback
+from contextlib import aclosing
 from contextvars import ContextVar
 from http.cookies import SimpleCookie
 from pathlib import Path
-from typing import Optional, Dict, Any, AsyncGenerator, List, Tuple
+from typing import Optional, Callable, Dict, Any, AsyncGenerator, List, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -35,6 +36,7 @@ from utils.file_helpers import (
     is_disk_full, release_parts, send_progress_update, should_update_progress,
 )
 from core import db_async
+from core.background import spawn
 from core import live_progress
 from core.slots import DownloadSlots, slot_without_session
 from core.host_policy import (
@@ -86,7 +88,9 @@ from core.error_messages import (
     next_fichier_quota_check,
 )
 from core.executors import parse_executor_for, run_parser_with_start_notification
+from core.lanes import MIN_SPLIT_SIZE, LaneRefused, LanesRefused, ordered, segments
 from core.mega_hoster import (
+    MEGA_LANES,
     MEGA_API_URL,
     MEGA_BUSY_CODES,
     MegaApiError,
@@ -158,6 +162,8 @@ FICHIER_HOST_BACKOFF_SECONDS = (1800, 3600, 7200, 7200)  # 30m → 1h → 2h (ca
 #   small file on host B start while big files saturate host A.
 DEFAULT_MAX_CONCURRENT_DOWNLOADS = 8
 DEFAULT_MAX_PER_HOST_DOWNLOADS = 3
+DEFAULT_CONNECTIONS_PER_FILE = 4
+MAX_CONNECTIONS_PER_FILE = 8
 # Sane bounds so a bad config value can't open unlimited sockets or stall everything.
 CONCURRENCY_MIN = 1
 CONCURRENCY_MAX = 32
@@ -676,6 +682,18 @@ def _is_proxy_fault(error: BaseException) -> bool:
     )
 
 
+class _SplitResponse:
+    """A response whose body arrives over several connections."""
+
+    def __init__(self, response, body):
+        self.headers = response.headers
+        self.content = self
+        self._body = body
+
+    def iter_chunked(self, _size):
+        return self._body
+
+
 class DownloadCore:
     """Async download core"""
 
@@ -698,6 +716,8 @@ class DownloadCore:
         # Mirror hosts already failed per row, so a MultiUp link moves on.
         self._mirrors_tried: Dict[int, frozenset] = {}
         self._learned_host_limits: Dict[str, int] = {}
+        # Hosts that turned an additional connection away. One is all they get.
+        self._single_connection_hosts: set = set()
         self._host_cooldown_until: Dict[str, datetime.datetime] = {}
         self._parse_semaphores: Dict[str, asyncio.Semaphore] = {}
         # Metadata shares host admission with link generation and transfers.
@@ -2371,6 +2391,7 @@ class DownloadCore:
         response,
         initial_size: int,
         download_mode: str,
+        split: Optional[Callable] = None,
     ):
         """After receiving a 200/206 response, read the body and run completion handling."""
         await self._apply_response_filename(req, db, response, initial_size)
@@ -2406,9 +2427,16 @@ class DownloadCore:
 
         # Actual file download
         print(f"[DEBUG] 파일 다운로드 시작 - 초기크기: {initial_size}, 총크기: {req.total_size}")
-        downloaded_size = await download_file_content(
-            response, req.save_path, initial_size, req.total_size, req, db
-        )
+        body = await split(initial_size, total_size) if split else None
+        if body:
+            async with aclosing(body):
+                downloaded_size = await download_file_content(
+                    _SplitResponse(response, body), req.save_path, initial_size, req.total_size, req, db
+                )
+        else:
+            downloaded_size = await download_file_content(
+                response, req.save_path, initial_size, req.total_size, req, db
+            )
         print(f"[DEBUG] 파일 다운로드 완료 - 최종크기: {downloaded_size}")
 
         await db_async.refresh(db, req)
@@ -2702,6 +2730,56 @@ class DownloadCore:
                 return True
         return False
 
+    def _connections_for(self, req: DownloadRequest, url: str) -> int:
+        """How many connections one file may use on this host.
+
+        A host with a known limit of its own counts connections, so it keeps one.
+        MEGA is the exception: its own page opens several for a single file.
+        """
+        wanted = get_config().get("connections_per_file", DEFAULT_CONNECTIONS_PER_FILE)
+        wanted = max(1, min(int(wanted), MAX_CONNECTIONS_PER_FILE)) if isinstance(wanted, (int, float)) else 1
+        if is_mega_url(req.url):
+            return min(wanted, MEGA_LANES)
+        hosts = (host_key_for_url(url), host_key_for_url(admission_url(req)))
+        if any(host in SITE_DOWNLOAD_LIMITS for host in hosts) or is_special_hoster_url(admission_url(req)):
+            return 1
+        return 1 if urlparse(url).hostname in self._single_connection_hosts else wanted
+
+    async def _split_body(self, req, session, url, headers, response, start: int, total: Optional[int]):
+        """The rest of the file over several connections, or ``None`` to use this one.
+
+        This response stays open until a second connection has been let in. Some
+        links work once, and giving up the first answer would lose the file.
+        """
+        lanes = self._connections_for(req, url)
+        ranged = response.status == 206 or response.headers.get("Accept-Ranges", "").lower() == "bytes"
+        if lanes < 2 or not ranged or not total or total - start < MIN_SPLIT_SIZE \
+                or response.headers.get("Content-Encoding"):
+            return None
+        etag = response.headers.get("ETag")
+
+        async def fetch(first: int, end: int):
+            asked = {**headers, "Range": f"bytes={first}-{end - 1}"}
+            async with session.get(url, headers=asked) as part:
+                answer = part.headers.get("Content-Range")
+                if (part.status != 206 or content_range_start(answer) != first
+                        or complete_length(answer) != total or part.headers.get("ETag") != etag):
+                    raise LaneRefused(f"HTTP {part.status}")
+                async for chunk in part.content.iter_chunked(256 * 1024):
+                    yield chunk
+
+        try:
+            async with aclosing(fetch(total - 1, total)) as probe:
+                async for _ in probe:
+                    pass
+        except (LaneRefused, aiohttp.ClientError, asyncio.TimeoutError, ConnectionError) as refusal:
+            print(f"[LOG] 연결을 더 받지 않는 호스트 - 하나로 받기: {urlparse(url).hostname} ({refusal})")
+            self._single_connection_hosts.add(urlparse(url).hostname)
+            return None
+        response.close()
+        print(f"[LOG] 연결 {lanes}개로 나눠 받기: id={req.id}")
+        return ordered(segments(start, total), fetch, lanes)
+
     async def _pick_proxy(self, req: DownloadRequest, db: Session, tried: set) -> Optional[str]:
         """The next proxy this transfer has not used up, announced to the UI."""
         proxy_addr = await proxy_manager.get_next_available_proxy(db, req.id)
@@ -2897,8 +2975,16 @@ class DownloadCore:
                             await self._consume_response_and_finish(
                                 req, db, response, initial_size,
                                 download_mode="proxy" if req.use_proxy else "local",
+                                split=None if proxy_url else (
+                                    lambda start, total: self._split_body(
+                                        req, session, current_url, headers, response, start, total)
+                                ),
                             )
                             return  # Exit immediately on success
+                except LanesRefused:
+                    print(f"[LOG] 여러 연결을 거절하는 호스트 - 연결 하나로 이어받기: {urlparse(current_url).hostname}")
+                    self._single_connection_hosts.add(urlparse(current_url).hostname)
+                    continue
                 except Exception as e:
                     if isinstance(e, ResumeMismatch) and resume_mismatches < 2:
                         # The bad tail is already gone; ask again from there.
@@ -3246,7 +3332,7 @@ class DownloadCore:
         await db_async.commit(db)
         print(f"[LOG] 공유 링크를 파일별로 나눕니다: id={req.id}, 전체 {len(files)}개, 새 줄 {len(others)}개")
         await sse_manager.broadcast_message("force_refresh", {})
-        asyncio.create_task(self._delayed_start_next_pending())
+        spawn(self._delayed_start_next_pending())
 
     async def _download_special_hoster_async(self, req: DownloadRequest, db: Session):
         """Resolve a file hosting page (MegaUp/DataNodes, etc.) to a final link, then download."""
@@ -3542,7 +3628,7 @@ class DownloadCore:
                     info = await fetch_mega_file_info(session, file_id, key)
                     if transfer is None:
                         await self._prepare_mega_row(req, db, info)
-                        transfer = MegaTransfer(info, req.save_path)
+                        transfer = MegaTransfer(info, req.save_path, self._connections_for(req, info.download_url))
                         await asyncio.to_thread(transfer.load, cancelled)
                         reported = before = transfer.done
                     transfer.info = info
@@ -3723,7 +3809,7 @@ class DownloadCore:
         # rows still in 'pending' state, so the just-finished/stopped download is
         # never itself restarted here. (Previously a stop returned early and left
         # other queued downloads stranded until an unrelated download finished.)
-        asyncio.create_task(self._delayed_start_next_pending())
+        spawn(self._delayed_start_next_pending())
 
     async def _delayed_start_next_pending(self):
         """Start a pending download after a delay for the semaphore to release"""

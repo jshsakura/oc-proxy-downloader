@@ -30,7 +30,8 @@ from api.routes.proxy import router as proxy_router
 from api.routes.history import router as history_router
 from api.routes.system import router as system_router
 from api.routes.audit import router as audit_router
-from core.db import engine
+from core.db import engine, set_broken_database_aside
+from core.background import watch_everything
 from core.models import Base
 from core.i18n import load_all_translations
 from core.db import get_db
@@ -107,6 +108,7 @@ def raise_open_file_limit() -> None:
 async def lifespan(app: FastAPI):
     """Manage the application lifecycle"""
     print("[LOG] *** 애플리케이션 시작 ***")
+    watch_everything(asyncio.get_running_loop())
     raise_open_file_limit()
 
     # Bound the asyncio default thread pool so concurrent hoster parses queue
@@ -133,6 +135,7 @@ async def lifespan(app: FastAPI):
     load_all_translations()
 
     # Create DB tables
+    set_broken_database_aside()
     Base.metadata.create_all(bind=engine)
     print("[LOG] Database tables created")
 

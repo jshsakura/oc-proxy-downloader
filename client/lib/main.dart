@@ -1,4 +1,4 @@
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 
@@ -12,7 +12,23 @@ import 'ui.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  await openDesk(args);
+  // 어디에서도 처리하지 못한 오류는 기록하고 앱은 계속 돕니다.
+  FlutterError.onError = (d) => logError(d.exceptionAsString(), d.stack);
+  PlatformDispatcher.instance.onError = (e, s) {
+    logError(e, s);
+    return true;
+  };
+  ErrorWidget.builder = (_) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Text(tr('이 부분을 그리지 못했습니다.'), textDirection: TextDirection.ltr, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Plex', fontSize: 13, color: Color(0xFF8A8A94), decoration: TextDecoration.none)),
+        ),
+      );
+  try {
+    await openDesk(args);
+  } on Exception catch (e, s) {
+    logError(e, s);
+  }
   runApp(const Root());
 }
 
@@ -101,9 +117,13 @@ class Shell extends StatelessWidget {
                     ? Column(mainAxisSize: MainAxisSize.min, children: [
                         Ico('alert', size: 22, color: stColor('fail', p), spot: stColor('fail', p)),
                         const SizedBox(height: 8),
-                        Text(app.bootError, style: ts(13, p.ink)),
+                        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420), child: Text(app.bootError, textAlign: TextAlign.center, style: ts(13, p.ink, h: 1.5))),
                         const SizedBox(height: 10),
                         Btn(tr('다시 연결'), pal: p, icon: 'retry', onTap: app.retry),
+                        if (hasEngine && app.base.isEmpty) ...[
+                          const SizedBox(height: 8),
+                          Btn(tr('기록 보기'), pal: p, icon: 'note', onTap: () => app.tell(revealLog())),
+                        ],
                         if (installed && app.base.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Btn(tr(hasEngine ? '이 PC에서 받기' : '서버 주소 바꾸기'), pal: p, icon: 'link', onTap: app.useLocal),

@@ -94,6 +94,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze
+          flutter test
           flutter build ${{ matrix.target }} --release --build-name "$VERSION"
 
       - name: Put the engine inside the app

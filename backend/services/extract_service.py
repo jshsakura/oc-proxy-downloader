@@ -62,7 +62,10 @@ class ExtractService:
             print(f"[ERROR] 압축 풀기 작업 오류: {type(error).__name__}: {error}")
 
     def _recover(self) -> None:
-        clear_leftovers(get_download_path())
+        try:
+            clear_leftovers(get_download_path())
+        except OSError as error:  # an unplugged drive must not keep the rows from being tried
+            print(f"[WARNING] 다운로드 폴더를 정리하지 못했습니다: {error}")
         with SessionLocal() as db:
             rows = db.query(DownloadRequest.id).filter(
                 DownloadRequest.extract_state.in_([QUEUED, RUNNING])).all()

@@ -45,6 +45,11 @@ class Home extends StatelessWidget {
     }
 
     final all = app.units().where(fits).toList()..sort(cmp);
+    final counts = <String, int>{'all': all.length};
+    for (final u in all) {
+      final k = u.live ? 'down' : u.st;
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
     List<Unit> grp(String k) => k == 'all' ? all : all.where((u) => k == 'down' ? u.live : u.st == k).toList();
     final tabs = [('all', '전체', null), ('down', '진행중', hit), ('wait', '대기중', const Color(0xFFE3A43A)), ('stop', '정지됨', p.soft), ('fail', '실패', bad), ('done', '완료됨', p.good)];
     final found = grp(app.filter);
@@ -57,7 +62,7 @@ class Home extends StatelessWidget {
       for (final t in tabs)
         Padding(
           padding: const EdgeInsets.only(right: 4),
-          child: TabChip(tr(t.$2), tight: mob, pal: p, on: app.filter == t.$1, count: grp(t.$1).length, dot: t.$3, onTap: () => app.refine(() {
+          child: TabChip(tr(t.$2), tight: mob, pal: p, on: app.filter == t.$1, count: counts[t.$1] ?? 0, dot: t.$3, onTap: () => app.refine(() {
                 app.filter = t.$1;
                 app.dots.remove(t.$1);
               })),

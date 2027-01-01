@@ -93,7 +93,28 @@ class Item {
   final int id;
   String name = '', host = '', route = 'local', st = 'wait', raw = 'pending', size = '', note = '', url = '', origin = '', path = '', asked = '', ended = '', kind = '';
   double p = 0, v = 0;
-  int total = 0, got = 0, tries = 0, wait = 0;
+  int total = 0, got = 0, tries = 0, _wait = 0;
+  int get wait => _wait;
+  set wait(int v) {
+    _wait = v;
+    rev++;
+  }
+
+  /// 값이 바뀔 때마다 커집니다. 목록은 이 수가 그대로인 줄을 다시 만들지 않습니다.
+  int rev = 0;
+  Unit? _unit;
+  int _unitRev = -1;
+
+  /// 나뉜 압축 파일이 함께 쓰는 이름입니다. 조각이 아니면 null 입니다.
+  String? _stem;
+  String _stemOf = '';
+  String? get stem {
+    if (_stemOf != name) {
+      _stemOf = name;
+      _stem = _part.firstMatch(name)?.group(1)!.replaceAll(RegExp(r'[._ -]$'), '');
+    }
+    return _stem;
+  }
   int? queue;
   String retryAt = '', action = '', quotaAt = '', stall = '';
 
@@ -122,6 +143,7 @@ class Item {
 
   /// 서버가 보낸 값 가운데 들어 있는 것만 덮어씁니다. 실시간 이벤트는 일부 값만 보냅니다.
   void apply(Map<String, dynamic> j) {
+    rev++;
     String? s(String k) => j[k] == null ? null : '${j[k]}';
     name = s('filename') ?? s('file_name') ?? name;
     host = s('hoster') ?? host;
@@ -243,6 +265,13 @@ final _link = RegExp(r'https?://[^\s"<>\\|^`{}]+', caseSensitive: false);
 class ApiError implements Exception {
   ApiError(this.text);
   final String text;
+  @override
+  String toString() => text;
+}
+
+/// 서버가 오류로 답한 것이 아니라 서버에 닿지 못했습니다.
+class Offline extends ApiError {
+  Offline(super.text);
 }
 
 /// 앱의 상태입니다. 서버의 /api 와 실시간 이벤트(/api/events)에서 자료를 받습니다.
@@ -547,12 +576,38 @@ class App extends ChangeNotifier {
     return s;
   }
 
+  /// 엔진이 잇달아 대답하지 않은 횟수입니다.
+  int _mute = 0;
+
+  /// 서버를 부릅니다. 어떤 까닭으로 실패하든 사용자에게 보일 글이 든 [ApiError] 를 던집니다.
   Future<dynamic> call(String method, String path, [Object? body]) async {
+    try {
+      // 링크 확인처럼 오래 걸리는 일은 모두 GET 이 아닌 요청입니다.
+      final j = await _call(method, path, body).timeout(Duration(seconds: method == 'GET' ? 30 : 180));
+      _mute = 0;
+      return j;
+    } on TimeoutException {
+      // 엔진이 살아 있는데 90초 넘게 대답하지 않으면 멈춘 것이므로 끝내고 다시 켭니다.
+      if (local && method == 'GET' && ++_mute >= 3) killEngine();
+      throw Offline(tr('서버가 대답하지 않습니다.'));
+    } on FormatException {
+      throw ApiError(tr('서버의 답을 읽지 못했습니다.'));
+    } on ApiError {
+      _mute = 0;
+      rethrow;
+    } on Exception catch (e) {
+      // 연결 거부, 이름 찾기 실패, 인증서 오류가 모두 여기로 옵니다.
+      if (e is! http.ClientException) logError('$path: $e');
+      throw Offline(tr('서버에 연결할 수 없습니다.'));
+    }
+  }
+
+  Future<dynamic> _call(String method, String path, Object? body) async {
     final req = http.Request(method, Uri.parse('$base$path'))
       ..headers.addAll({'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'});
     if (body != null) req.body = jsonEncode(body);
     final res = await req.send();
-    final txt = await res.stream.bytesToString();
+    final txt = utf8.decode(await res.stream.toBytes(), allowMalformed: true);
     final j = txt.isEmpty || !(res.headers['content-type'] ?? '').contains('json') ? null : jsonDecode(txt);
     if (res.statusCode == 401 && !path.startsWith('/api/auth/login')) {
       token = null;
@@ -574,11 +629,17 @@ class App extends ChangeNotifier {
       return true;
     } on ApiError catch (e) {
       say(e.text, 'fail', false);
-      return false;
-    } on http.ClientException {
-      say(tr('서버에 연결할 수 없습니다.'), 'fail', false);
-      return false;
+    } catch (e, s) {
+      logError(e, s);
+      say(tr('예상하지 못한 오류가 났습니다. 다시 시도해 주세요.'), 'fail', false);
     }
+    return false;
+  }
+
+  /// 파일이나 브라우저를 여는 일이 되지 않으면 까닭을 알립니다.
+  Future<void> tell(Future<String?> work) async {
+    final why = await work;
+    if (why != null) say(tr(why), 'fail', false);
   }
 
   /// 서버 주소를 확인하고 저장합니다. ocproxy 서버가 아니면 까닭을 돌려줍니다.
@@ -593,7 +654,8 @@ class App extends ChangeNotifier {
       final res = await http.get(Uri.parse('$origin/api/auth/status')).timeout(const Duration(seconds: 8));
       final json = (res.headers['content-type'] ?? '').contains('json') ? jsonDecode(res.body) : null;
       if (json is! Map || json['authentication_enabled'] == null) return tr('이 주소는 ocproxy 서버가 아닙니다. 로그인 페이지가 앞을 막는 주소도 쓸 수 없습니다.');
-    } on Exception {
+    } on Exception catch (e) {
+      logError('$origin: $e');
       // 주소 오류, 시간 초과, 인증서 오류를 모두 연결 실패로 알립니다.
       return tr('서버에 연결할 수 없습니다.');
     }
@@ -640,16 +702,35 @@ class App extends ChangeNotifier {
     boot();
   }
 
+  final _deaths = <DateTime>[];
+
+  /// 엔진이 죽으면 바로 다시 켭니다. 받던 파일은 엔진이 켜지면서 이어받습니다.
+  /// 5분 안에 네 번째로 죽으면 켜도 또 죽는 것이므로 멈추고 알립니다.
   void _engineDied() {
-    _drop();
+    final now = DateTime.now();
+    _deaths.removeWhere((t) => now.difference(t) > const Duration(minutes: 5));
+    _deaths.add(now);
+    _mute = 0;
+    _sub?.cancel();
+    _timer?.cancel();
+    token = null;
     base = '';
-    local = false;
-    bootError = tr('다운로드 엔진이 멈췄습니다.');
-    ready = true;
+    local = online = false;
+    if (_deaths.length > 3) {
+      _deaths.clear();
+      bootError = tr('다운로드 엔진이 자꾸 멈춥니다. 기록을 확인한 뒤 다시 켜 보세요.');
+      ready = true;
+      return notifyListeners();
+    }
+    ready = false;
     notifyListeners();
+    boot().then((_) {
+      if (local && bootError.isEmpty) say(tr('다운로드 엔진이 멈춰서 다시 켰습니다. 받던 파일은 이어받습니다.'));
+    });
   }
 
   void _drop() {
+    _again10?.cancel();
     logout();
     _items.clear();
     log.clear();
@@ -658,42 +739,48 @@ class App extends ChangeNotifier {
     bootError = '';
   }
 
+  Timer? _again10;
+
   Future<void> boot() async {
-    if (base.isEmpty) {
-      uiKo = lang == 'ko';
-      if (!hasEngine || picking) {
-        ready = true;
-        return Future.microtask(notifyListeners);
-      }
-      try {
-        final e = await startEngine(_engineDied);
-        base = e.url;
-        local = true;
-        token = '${(await call('POST', '/api/auth/login', {'username': 'local', 'password': e.password}))['access_token']}';
-      } on EngineError catch (e) {
-        bootError = tr(e.text);
-        ready = true;
-        return notifyListeners();
-      }
-    }
+    _again10?.cancel();
+    final from = base;
     try {
-      final a = await call('GET', '/api/auth/status');
-      authOn = a['authentication_enabled'] == true;
-      langs = [for (final l in (await call('GET', '/api/locales'))['languages'] as List) ('${l['code']}', '${l['name']}')];
-      await loadLang(lang);
-      if (authOn) {
-        logged = token != null;
-        if (logged) await loadUser();
-      }
-      if (logged) await start();
-      bootError = '';
+      await _boot();
+    } on Offline catch (e) {
+      // 컴퓨터를 켤 때 함께 켜지면 네트워크가 늦게 붙습니다. 10초마다 조용히 다시 해 봅니다.
+      if (from.isNotEmpty) _again10 = Timer(const Duration(seconds: 10), boot);
+      bootError = '${e.text}${base.isEmpty || local ? '' : ' ($base)'}';
     } on ApiError catch (e) {
       if (logged) bootError = e.text;
-    } on http.ClientException {
-      bootError = '${tr('서버에 연결할 수 없습니다.')} ($base)';
+    } on EngineError catch (e) {
+      bootError = tr(e.text);
+    } catch (e, s) {
+      logError(e, s);
+      bootError = tr('서버의 답을 읽지 못했습니다.');
     }
     ready = true;
     notifyListeners();
+  }
+
+  Future<void> _boot() async {
+    if (base.isEmpty) {
+      uiKo = lang == 'ko';
+      if (!hasEngine || picking) return Future.microtask(() {});
+      final e = await startEngine(_engineDied);
+      base = e.url;
+      local = true;
+      token = '${(await call('POST', '/api/auth/login', {'username': 'local', 'password': e.password}))['access_token']}';
+    }
+    final a = await call('GET', '/api/auth/status');
+    authOn = a['authentication_enabled'] == true;
+    langs = [for (final l in (await call('GET', '/api/locales'))['languages'] as List) ('${l['code']}', '${l['name']}')];
+    await loadLang(lang);
+    if (authOn) {
+      logged = token != null;
+      if (logged) await loadUser();
+    }
+    if (logged) await start();
+    bootError = '';
   }
 
   Future<void> loadUser() async => user = '${(await call('GET', '/api/auth/verify'))['user']['username'] ?? ''}';
@@ -736,7 +823,7 @@ class App extends ChangeNotifier {
     await Future.wait([loadLists(), loadProxy(), loadSide()]);
     if (installed) await _loadDomains();
     _sub?.cancel();
-    _sub = events('$base/api/events${token == null ? '' : '?token=${Uri.encodeComponent(token!)}'}').listen(_onEvent);
+    _sub = events('$base/api/events${token == null ? '' : '?token=${Uri.encodeComponent(token!)}'}').listen(onEvent);
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
@@ -762,7 +849,7 @@ class App extends ChangeNotifier {
     for (final i in _items.values) {
       if (i.wait > 0) i.wait--;
     }
-    if (++_n % 5 == 0) loadSide();
+    if (++_n % 5 == 0 && !_sideBusy) loadSide();
     if (_n % 20 == 0) _quiet(loadLists);
     notifyListeners();
   }
@@ -807,8 +894,8 @@ class App extends ChangeNotifier {
       await f();
     } on ApiError {
       online = false;
-    } on http.ClientException {
-      online = false;
+    } catch (e, s) {
+      logError(e, s);
     }
   }
 
@@ -837,18 +924,17 @@ class App extends ChangeNotifier {
     _netLast = (recv: recv, sent: sent, at: now);
   }
 
+  bool _sideBusy = false;
   Future<void> loadSide() async {
-    try {
+    _sideBusy = true;
+    await _quiet(() async {
       px = await call('GET', '/api/proxy-status') as Map<String, dynamic>;
       sys = await call('GET', '/api/system/stats') as Map<String, dynamic>;
       _netTick();
       if (ver.isEmpty) ver = await call('GET', '/api/version') as Map<String, dynamic>;
       online = true;
-    } on ApiError {
-      online = false;
-    } on http.ClientException {
-      online = false;
-    }
+    });
+    _sideBusy = false;
   }
 
   Future<void> loadStats() => run(() async {
@@ -870,7 +956,16 @@ class App extends ChangeNotifier {
     _reload = Timer(const Duration(milliseconds: 350), () => _quiet(loadLists));
   }
 
-  void _onEvent(String raw) {
+  /// 한 건이 잘못되어도 다음 이벤트는 계속 받습니다.
+  void onEvent(String raw) {
+    try {
+      _event(raw);
+    } catch (e, s) {
+      logError(e, s);
+    }
+  }
+
+  void _event(String raw) {
     final m = jsonDecode(raw) as Map<String, dynamic>;
     final type = '${m['type']}', d = m['data'];
     switch (type) {
@@ -900,7 +995,7 @@ class App extends ChangeNotifier {
         if (d['failed'] is num) px['fail_count'] = d['failed'];
       case 'proxy_success' || 'proxy_failed' || 'proxy_reset':
         trying = null;
-        loadProxy();
+        _quiet(loadProxy);
       case 'audit_progress':
         final done = (d['done'] ?? d['processed'] ?? 0) as num, total = (d['total'] ?? 0) as num;
         final counts = (d['counts'] as Map?) ?? d as Map, item = d['item'];
@@ -982,16 +1077,31 @@ class App extends ChangeNotifier {
     ..v = i.v
     ..item = i;
 
+  /// 지난번에 만든 묶음과 그때 조각들의 상태입니다.
+  final _groups = <String, (int, Unit)>{};
+  Map<String, dynamic>? _unitsWords;
+
   List<Unit> _group() {
+    if (!identical(_unitsWords, words)) {
+      // 줄에 든 문구가 바뀌므로 모두 다시 만듭니다.
+      _unitsWords = words;
+      _groups.clear();
+      for (final i in _items.values) {
+        i._unitRev = -1;
+      }
+    }
     final g = <String, Unit>{};
     final out = <Unit>[];
     for (final i in items) {
-      final m = _part.firstMatch(i.name);
-      if (m == null) {
-        out.add(single(i));
+      final k = i.stem;
+      if (k == null) {
+        if (i._unitRev != i.rev) {
+          i._unit = single(i);
+          i._unitRev = i.rev;
+        }
+        out.add(i._unit!);
         continue;
       }
-      final k = m.group(1)!.replaceAll(RegExp(r'[._ -]$'), '');
       final u = g.putIfAbsent(k, () {
         final n = Unit()
           ..id = 'g-$k'
@@ -1003,7 +1113,16 @@ class App extends ChangeNotifier {
       });
       u.kids.add(i);
     }
-    for (final u in out.where((u) => u.grp)) {
+    _groups.removeWhere((k, _) => !g.containsKey(k));
+    for (var n = 0; n < out.length; n++) {
+      final u = out[n];
+      if (!u.grp) continue;
+      final sign = Object.hashAll([for (final i in u.kids) ...[i.id, i.rev]]), old = _groups[u.name];
+      if (old != null && old.$1 == sign) {
+        out[n] = old.$2;
+        continue;
+      }
+      _groups[u.name] = (sign, u);
       u.kids.sort((a, b) => a.name.compareTo(b.name));
       bool has(String s) => u.kids.any((i) => i.st == s);
       u.st = has('down') ? 'down' : has('parse') ? 'parse' : has('fail') ? 'fail' : has('wait') ? 'wait' : has('stop') ? 'stop' : 'done';
@@ -1235,6 +1354,7 @@ class App extends ChangeNotifier {
     _toastT?.cancel();
     _afterT?.cancel();
     _reload?.cancel();
+    _again10?.cancel();
     _sub?.cancel();
     urlC.dispose();
     pwC.dispose();

@@ -279,8 +279,8 @@ void detail(BuildContext context, App app, Unit u) {
             app.toggleRoute(u);
             Navigator.pop(c);
           }),
-        if (saved && (out || !u.grp)) Btn(tr(out ? '푼 것 열기' : '파일 열기'), pal: p, icon: 'view', onTap: () => openFile(place)),
-        if (saved) Btn(tr('폴더 열기'), pal: p, icon: 'folder', onTap: () => reveal(place)),
+        if (saved && (out || !u.grp)) Btn(tr(out ? '푼 것 열기' : '파일 열기'), pal: p, icon: 'view', onTap: () => app.tell(openFile(place))),
+        if (saved) Btn(tr('폴더 열기'), pal: p, icon: 'folder', onTap: () => app.tell(reveal(place))),
         if (x != null)
           Btn(x.$2, pal: p, icon: x.$1, onTap: () {
             Navigator.pop(c);
@@ -940,6 +940,8 @@ class SetPage extends StatelessWidget {
             _Rows(pal: p, children: [
               row('down', app.t('max_concurrent_label'), sub: app.t('max_concurrent_hint'), [val('${n('max_concurrent_downloads', 3)}'), slide('max_concurrent_downloads', 20, 3)]),
               row('list', app.t('max_per_host_label'), sub: app.t('max_per_host_hint'), [val('${n('max_per_host_downloads', 1)}'), slide('max_per_host_downloads', 10, 1)]),
+              if (cfg.containsKey('connections_per_file'))
+                row('net', tr('파일당 연결 수'), sub: tr('큰 파일 하나를 여러 연결로 나눠 받습니다. 동시 접속을 막는 사이트에서는 알아서 하나만 씁니다.'), [val('${n('connections_per_file', 4)}'), slide('connections_per_file', 8, 4)]),
               if (app.hasLimit)
                 row('wave', tr('속도 제한'), sub: tr('모든 다운로드를 합친 속도입니다. 고르면 바로 적용됩니다.'), [
                   pick(app.limitText(app.limit), [for (final n in speedLimits) app.limitText(n)], (i) => app.setLimit(speedLimits[i])),
@@ -966,7 +968,7 @@ class SetPage extends StatelessWidget {
                     cfg['fichier_password'] = '';
                     app.say(app.t('fichier_clear_toast'), 'info', false);
                   }),
-                Btn(app.t('fichier_create_account'), pal: p, onTap: () => openUrl('https://1fichier.com/register.pl')),
+                Btn(app.t('fichier_create_account'), pal: p, onTap: () => app.tell(openUrl('https://1fichier.com/register.pl'))),
               ]),
               block('user', '${app.t('terabox_account_title')} · ${app.t(s('terabox_ndus').isNotEmpty ? 'account_saved' : 'account_not_configured')}', '${app.t('terabox_account_sub')}\n${app.t('terabox_cookie_intro')}', [
                 Btn(app.t('terabox_qr_button'), pal: p, icon: 'view', onTap: () => _qr(context)),
@@ -990,8 +992,8 @@ class SetPage extends StatelessWidget {
                 for (var k = 5; k <= 6; k++) '   · ${app.t('telegram_guide_step${k}_detail')}',
                 app.t('telegram_guide_group_note'),
               ].join('\n'), [
-                Btn(app.t('telegram_botfather_link'), pal: p, icon: 'link', onTap: () => openUrl('https://t.me/botfather')),
-                Btn(app.t('telegram_getid_bot'), pal: p, icon: 'link', onTap: () => openUrl('https://t.me/userinfobot')),
+                Btn(app.t('telegram_botfather_link'), pal: p, icon: 'link', onTap: () => app.tell(openUrl('https://t.me/botfather'))),
+                Btn(app.t('telegram_getid_bot'), pal: p, icon: 'link', onTap: () => app.tell(openUrl('https://t.me/userinfobot'))),
               ]),
               sw('telegram_notify_success', app.t('telegram_notify_success')),
               sw('telegram_notify_failure', app.t('telegram_notify_failure')),
@@ -1024,9 +1026,9 @@ class SetPage extends StatelessWidget {
                   Btn(app.updating == null ? tr('업데이트') : tr('받는 중 {n}%', {'n': (app.updating! * 100).round()}), pal: p, icon: 'down', onTap: app.updating == null ? desk.update : null),
                   const SizedBox(width: 4),
                 ],
-                Btn('GitHub', pal: p, onTap: () => openUrl('https://github.com/jshsakura/oc-proxy-downloader')),
+                Btn('GitHub', pal: p, onTap: () => app.tell(openUrl('https://github.com/jshsakura/oc-proxy-downloader'))),
                 const SizedBox(width: 4),
-                Btn('Docker Hub', pal: p, onTap: () => openUrl('https://hub.docker.com/r/jshsakura/oc-proxy-downloader')),
+                Btn('Docker Hub', pal: p, onTap: () => app.tell(openUrl('https://hub.docker.com/r/jshsakura/oc-proxy-downloader'))),
               ]),
               if (installed)
                 app.local

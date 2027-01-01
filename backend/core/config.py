@@ -3,8 +3,10 @@ import sys
 from pathlib import Path
 import json
 import secrets
+import shutil
 import tempfile
 import threading
+import time
 
 # Environment-specific config directory setup
 # 1. OC_CONFIG_DIR environment variable (set when running standalone)
@@ -80,6 +82,9 @@ DEFAULT_CONFIG = {
     # small files on another host (each host gets its own queue). See download_core.
     "max_concurrent_downloads": 8,
     "max_per_host_downloads": 3,
+    # Connections one file is fetched over. Used only for plain links and MEGA;
+    # hosts that limit free visitors keep a single one. 1 turns it off.
+    "connections_per_file": 4,
     # Total download speed in MB/s across every transfer. 0 means no limit.
     "speed_limit_mb": 0,
     # Below this size (MB), the Telegram start notification is suppressed so a
@@ -173,6 +178,31 @@ def restore_masked_secrets(incoming: dict, stored: dict) -> dict:
 _CONFIG_LOCK = threading.RLock()
 
 
+def _patiently(action):
+    """Windows refuses a file for a moment while a virus scanner holds it."""
+    for _ in range(5 if sys.platform == "win32" else 0):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.1)
+    return action()
+
+
+def _read_stored() -> dict:
+    """What the settings file holds. ValueError when it is not a settings file."""
+    stored = json.loads(_patiently(lambda: CONFIG_FILE.read_text(encoding="utf-8")))
+    if not isinstance(stored, dict):
+        raise ValueError("config.json 이 설정 파일의 모양이 아닙니다")
+    return stored
+
+
+def _keep_broken_config() -> None:
+    """Copy an unreadable settings file aside before a save replaces it."""
+    kept = CONFIG_FILE.with_name(f"config.broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    shutil.copy2(CONFIG_FILE, kept)
+    print(f"[ERROR] 읽을 수 없는 설정 파일을 {kept.name} 으로 남겼습니다")
+
+
 def _atomic_write_json(target_file: Path, payload: dict) -> None:
     target_file.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(
@@ -184,7 +214,7 @@ def _atomic_write_json(target_file: Path, payload: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=4, ensure_ascii=False)
             f.flush()
-        os.replace(tmp_path, target_file)
+        _patiently(lambda: os.replace(tmp_path, target_file))
     except Exception:
         try:
             if os.path.exists(tmp_path):
@@ -201,8 +231,7 @@ def get_config():
 
         if CONFIG_FILE.exists():
             try:
-                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                    stored = json.load(f)
+                stored = _read_stored()
                 # Defaults first, stored on top: a config.json written by an older
                 # version is missing keys added since, and reading those as None makes
                 # new settings look unset in the UI and unusable in code.
@@ -210,18 +239,18 @@ def get_config():
                     key: value for key, value in {**DEFAULT_CONFIG, **stored}.items()
                     if key not in RETIRED_CONFIG_KEYS
                 }
-            except json.JSONDecodeError:
+            except ValueError:
                 print("[ERROR] config.json is corrupted or empty. Using default config in memory without overwriting file.")
                 return DEFAULT_CONFIG.copy()
         # If the file is missing, create it with the defaults
         try:
             _atomic_write_json(CONFIG_FILE, DEFAULT_CONFIG)
-        except PermissionError:
-            pass
+        except OSError as error:
+            print(f"[WARN] 설정 파일을 만들지 못했습니다: {error}")
         return DEFAULT_CONFIG.copy()
 
 
-def save_config(config, *, merge: bool = True):
+def save_config(config, *, merge: bool = True) -> bool:
     """Persist settings, merging into what is already stored by default.
 
     A partial payload used to replace the whole file: POSTing one key wiped the
@@ -232,17 +261,18 @@ def save_config(config, *, merge: bool = True):
     "change these keys", which is what every caller already assumed.
 
     Pass merge=False to replace wholesale — only for callers that genuinely hold
-    the complete config.
+    the complete config. False means the file is not writable and nothing was kept.
     """
     with _CONFIG_LOCK:
         try:
             payload = config
             if merge:
                 try:
-                    with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                        payload = {**json.load(f), **config}
-                except (FileNotFoundError, json.JSONDecodeError):
+                    payload = {**_read_stored(), **config}
+                except FileNotFoundError:
                     payload = config
+                except ValueError:
+                    _keep_broken_config()
             _atomic_write_json(CONFIG_FILE, {
                 key: value for key, value in payload.items()
                 if key not in RETIRED_CONFIG_KEYS
@@ -250,6 +280,9 @@ def save_config(config, *, merge: bool = True):
         except PermissionError:
             print(f"[WARN] Cannot write to config file: {CONFIG_FILE}")
             print("[WARN] Config changes will not be persisted")
+            return False
+    return True
+
 
 API_TOKEN_KEY = "api_token"
 _API_TOKEN_BYTES = 32  # 256-bit, urlsafe → ~43 chars
@@ -283,15 +316,13 @@ def regenerate_api_token() -> str:
     return token
 
 
+def resolve_download_path(raw: str) -> Path:
+    path = Path(raw)
+    return path if path.is_absolute() else Path(__file__).parent.parent / path
+
+
 def get_download_path():
     env_path = os.environ.get("DOWNLOAD_PATH")
-    if env_path:
-        path = Path(env_path)
-    else:
-        config = get_config()
-        raw_path = config.get("download_path", "./downloads")
-        path = Path(raw_path)
-        if not path.is_absolute():
-            path = Path(__file__).parent.parent / path
+    path = Path(env_path) if env_path else resolve_download_path(get_config().get("download_path") or DEFAULT_CONFIG["download_path"])
     path.mkdir(parents=True, exist_ok=True)
     return path
