@@ -69,9 +69,10 @@ jobs:
       - name: Install engine dependencies
         run: pip install -r backend/requirements.txt pyinstaller pytest pytest-asyncio
 
-      - name: Engine tests for the desktop mode
+      # 릴리스 작업도 윈도우에서 전체 테스트를 돌린다. 합치기 전에 여기서 먼저 걸러야 한다.
+      - name: Engine tests
         working-directory: backend
-        run: python -m pytest tests/test_desktop_mode.py tests/test_browser_solver.py -q
+        run: python -m pytest tests -q
 
       - name: Build engine
         working-directory: standalone

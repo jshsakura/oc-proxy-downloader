@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """The name a download is saved under."""
 
+import os
+
 from utils.file_helpers import MAX_FILE_NAME_BYTES, PART_SUFFIX, disk_file_name, generate_file_path
 
 
@@ -49,7 +51,7 @@ def test_name_that_is_only_dots_cannot_point_at_a_folder(tmp_path, monkeypatch):
     assert disk_file_name("%20") == "%20"
     for name in (".", "..", "", " "):
         assert disk_file_name(name) == "download"
-        assert generate_file_path(name).startswith(str(tmp_path) + "/")
+        assert os.path.dirname(generate_file_path(name)) == str(tmp_path)
 
 
 def test_long_name_without_an_extension_can_be_created(tmp_path, monkeypatch):
