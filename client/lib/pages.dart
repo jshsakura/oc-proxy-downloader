@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'app.dart';
 import 'desk.dart';
+import 'grid.dart' show unpackAction;
 import 'lang.dart';
 import 'plat.dart';
 import 'ui.dart';
@@ -232,6 +233,8 @@ void askDelete(BuildContext context, App app, Unit u) => notice(context,
 void detail(BuildContext context, App app, Unit u) {
   final p = app.pal, i = u.head, fail = u.st == 'fail';
   final none = app.t('detail_not_available');
+  final pack = u.pack, place = (pack ?? i).place, x = unpackAction(context, app, u);
+  final saved = app.local && u.st == 'done' && place.isNotEmpty, out = pack?.ex == 'done';
   Widget kv(String k, String v, {Color? c, String? copy}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -255,6 +258,8 @@ void detail(BuildContext context, App app, Unit u) {
       kv(app.t('detail_download_url'), i.origin.isEmpty ? i.url : i.origin, copy: 'copy_url'),
       kv(app.t('detail_parsed_link'), i.origin.isEmpty || i.origin == i.url ? '' : i.url, copy: 'copy_url'),
       kv(app.t('detail_download_path'), i.path, copy: 'copy_path'),
+      if (pack != null && pack.ex.isNotEmpty) kv(tr('압축 풀기'), pack.ex == 'failed' ? pack.exWhy : pack.exText, c: pack.ex == 'failed' ? stColor('fail', p) : null),
+      if (out) kv(tr('푼 위치'), pack!.exPath, copy: 'copy_path'),
       kv(app.t('detail_requested_at'), i.asked.replaceFirst('T', ' ').split('.').first),
       kv(app.t('detail_finished_at'), i.ended.replaceFirst('T', ' ').split('.').first),
       if (i.tries > 0) kv(tr('시도 횟수'), '${i.tries}'),
@@ -274,8 +279,13 @@ void detail(BuildContext context, App app, Unit u) {
             app.toggleRoute(u);
             Navigator.pop(c);
           }),
-        if (app.local && !u.grp && u.st == 'done' && i.path.isNotEmpty) Btn(tr('파일 열기'), pal: p, icon: 'view', onTap: () => openFile(i.path)),
-        if (app.local && u.st == 'done' && i.path.isNotEmpty) Btn(tr('폴더 열기'), pal: p, icon: 'folder', onTap: () => reveal(i.path)),
+        if (saved && (out || !u.grp)) Btn(tr(out ? '푼 것 열기' : '파일 열기'), pal: p, icon: 'view', onTap: () => openFile(place)),
+        if (saved) Btn(tr('폴더 열기'), pal: p, icon: 'folder', onTap: () => reveal(place)),
+        if (x != null)
+          Btn(x.$2, pal: p, icon: x.$1, onTap: () {
+            Navigator.pop(c);
+            x.$3();
+          }),
         if (!u.grp)
           Btn(tr('이 링크 검수'), pal: p, icon: 'find', onTap: () {
             app.probe(i);
@@ -808,6 +818,10 @@ class SetPage extends StatelessWidget {
     Widget sw(String key, String label, [String? sub]) => row('bell', label, sub: sub, [
           Toggle(pal: p, on: cfg[key] == true, label: label, onTap: () => app.set(() => cfg[key] = cfg[key] != true)),
         ]);
+    Widget check(String icon, String key, String label, String sub) => row(icon, label, sub: sub, [
+          Toggle(pal: p, on: cfg[key] == true, label: label, onTap: () => app.set(() => cfg[key] = cfg[key] != true)),
+        ]);
+    Widget words(double w) => field(p, 'password1, password2', init: s('archive_passwords').split('\n').where((x) => x.isNotEmpty).join(', '), width: w, on: (t) => cfg['archive_passwords'] = t.split(',').map((x) => x.trim()).where((x) => x.isNotEmpty).join('\n'));
     Widget opt(String icon, String key, String label, String sub) => row(icon, label, sub: sub, [
           Toggle(pal: p, on: desk.flag(key), label: label, onTap: () => desk.setFlag(key, !desk.flag(key))),
         ]);
@@ -897,6 +911,17 @@ class SetPage extends StatelessWidget {
               ]),
               theme,
             ]),
+            if (app.canUnpack) ...[
+              _cap(p, tr('압축 풀기')),
+              _Rows(pal: p, children: [
+                check('todo', 'auto_extract', tr('다 받으면 압축 풀기'), tr('zip, rar, 7z 를 풉니다. 분할 압축은 모든 조각을 받은 뒤에 풉니다.')),
+                if (mob)
+                  block('key', tr('압축 비밀번호'), tr('여러 개는 쉼표로 나눠 적으세요. 차례로 넣어 봅니다.'), [words(double.infinity)])
+                else
+                  row('key', tr('압축 비밀번호'), sub: tr('여러 개는 쉼표로 나눠 적으세요. 차례로 넣어 봅니다.'), [words(fw)]),
+                check('trash', 'delete_archives_after_extract', tr('푼 뒤 압축 파일 지우기'), tr('끝까지 풀린 압축만 지웁니다. 지운 파일은 되돌릴 수 없습니다.')),
+              ]),
+            ],
             if (desktop) ...[
               _cap(p, tr('이 컴퓨터')),
               _Rows(pal: p, children: [

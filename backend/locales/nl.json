@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Keur het inloggen goed op je telefoon. Het account wordt automatisch opgeslagen.",
   "terabox_qr_waiting": "Wachten op scan · verloopt over enkele minuten",
   "terabox_qr_save_hint": "Goedkeuring via QR slaat het account automatisch op. Een wachtwoord is niet nodig.",
-  "terabox_cookie_intro": "Plak de ndus-cookie van een TeraBox-browsersessie. Gebruik dit als inloggen met QR niet werkt of je account Google of Apple gebruikt om in te loggen."
+  "terabox_cookie_intro": "Plak de ndus-cookie van een TeraBox-browsersessie. Gebruik dit als inloggen met QR niet werkt of je account Google of Apple gebruikt om in te loggen.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

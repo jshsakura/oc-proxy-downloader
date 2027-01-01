@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Approuvez la connexion sur votre téléphone. Le compte sera enregistré automatiquement.",
   "terabox_qr_waiting": "En attente du scan · expire dans quelques minutes",
   "terabox_qr_save_hint": "L'approbation par QR enregistre le compte automatiquement. Aucun mot de passe n'est nécessaire.",
-  "terabox_cookie_intro": "Collez le cookie ndus d'une session de navigateur TeraBox. Utilisez cette option si la connexion par QR ne fonctionne pas ou si votre compte utilise la connexion Google ou Apple."
+  "terabox_cookie_intro": "Collez le cookie ndus d'une session de navigateur TeraBox. Utilisez cette option si la connexion par QR ne fonctionne pas ou si votre compte utilise la connexion Google ou Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

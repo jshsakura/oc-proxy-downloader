@@ -40,6 +40,7 @@ from core.error_messages import (
     KIND_TRANSIENT,
 )
 from core.executors import parse_executor_for
+from services.extract_service import extract_service
 from services.sse_manager import sse_manager
 from services.ouo_unwrap_service import is_ouo_url, unwrap_if_ouo
 from services.mirror_failover import clean_mirrors, original_url_for
@@ -658,6 +659,28 @@ async def stop_batch_downloads(download_ids: List[int], db: Session = Depends(ge
     except Exception as e:
         print(f"[ERROR] 배치 다운로드 중지 오류: {e}")
         raise HTTPException(status_code=500, detail=f"배치 중지 실패: {str(e)}")
+
+
+class ExtractRequest(BaseModel):
+    password: str = ""
+
+
+@router.post("/downloads/{download_id}/extract")
+def extract_archive(download_id: int, body: ExtractRequest, db: Session = Depends(get_db)):
+    """Unpack a finished archive, optionally with a password for it."""
+    req = db.query(DownloadRequest).filter(DownloadRequest.id == download_id).first()
+    if not req or req.status != StatusEnum.done:
+        raise HTTPException(status_code=404, detail="extract_not_ready")
+    if not extract_service.request(req.id, body.password.strip()):
+        raise HTTPException(status_code=400, detail="extract_not_archive")
+    return {"success": True}
+
+
+@router.post("/downloads/{download_id}/extract/cancel")
+def cancel_extract(download_id: int):
+    """Stop unpacking. The archive itself stays."""
+    extract_service.cancel(download_id)
+    return {"success": True}
 
 
 @router.delete("/delete/{download_id}")

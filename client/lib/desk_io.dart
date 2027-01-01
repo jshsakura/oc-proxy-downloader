@@ -279,7 +279,7 @@ class Desk with WindowListener, TrayListener {
   Future<void> _note(Note n, Item? i) async {
     if (!flag('notify') || n.kind == 'info' || await _watched()) return;
     final cut = n.text.indexOf(': ');
-    await _show(cut < 0 ? 'ocproxy' : n.text.substring(0, cut), cut < 0 ? n.text : n.text.substring(cut + 2), i != null && i.st == 'done' && app.local && i.path.isNotEmpty ? 'file:${i.path}' : 'show');
+    await _show(cut < 0 ? 'ocproxy' : n.text.substring(0, cut), cut < 0 ? n.text : n.text.substring(cut + 2), i != null && i.st == 'done' && app.local && i.place.isNotEmpty ? 'file:${i.place}' : 'show');
   }
 
   Future<void> _show(String title, String body, String payload) async {

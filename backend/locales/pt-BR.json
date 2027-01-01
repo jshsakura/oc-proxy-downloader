@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Aprove o login no seu celular. A conta será salva automaticamente.",
   "terabox_qr_waiting": "Aguardando a leitura · expira em alguns minutos",
   "terabox_qr_save_hint": "A aprovação por QR salva a conta automaticamente. Não é necessária senha.",
-  "terabox_cookie_intro": "Cole o cookie ndus de uma sessão do TeraBox no navegador. Use esta opção se o login por QR não funcionar ou se a sua conta usar login com Google ou Apple."
+  "terabox_cookie_intro": "Cole o cookie ndus de uma sessão do TeraBox no navegador. Use esta opção se o login por QR não funcionar ou se a sua conta usar login com Google ou Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Zatwierdź logowanie na telefonie. Konto zostanie zapisane automatycznie.",
   "terabox_qr_waiting": "Oczekiwanie na skan · wygasa za kilka minut",
   "terabox_qr_save_hint": "Zatwierdzenie kodu QR automatycznie zapisuje konto. Hasło nie jest potrzebne.",
-  "terabox_cookie_intro": "Wklej plik cookie ndus z sesji przeglądarki TeraBox. Użyj tej opcji, jeśli logowanie kodem QR nie działa lub Twoje konto korzysta z logowania przez Google albo Apple."
+  "terabox_cookie_intro": "Wklej plik cookie ndus z sesji przeglądarki TeraBox. Użyj tej opcji, jeśli logowanie kodem QR nie działa lub Twoje konto korzysta z logowania przez Google albo Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

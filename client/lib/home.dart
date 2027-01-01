@@ -506,7 +506,9 @@ class Home extends StatelessWidget {
   Widget _row(BuildContext context, Unit u, bool mob) {
     final p = app.pal, a = mainAction(app, u), isOpen = app.open.contains(u.id), picked = app.sel.contains(u.id);
     final route = app.t(u.route == 'proxy' ? 'proxy_title' : 'local_title');
-    final meta = [if (mob) route, u.host, u.size, if (u.note.isNotEmpty) u.note].where((s) => s.isNotEmpty).join(' · ');
+    final ex = u.st == 'done' ? u.pack?.exText ?? '' : '';
+    // 폰에서는 뒤쪽이 잘리므로 압축을 푼 결과를 맨 앞에 둡니다.
+    final meta = [if (mob && ex.isNotEmpty) ...[ex, u.size] else ...[if (mob) route, u.host, u.size, if (u.note.isNotEmpty) u.note]].where((s) => s.isNotEmpty).join(' · ');
     final line = Padding(
       padding: EdgeInsets.only(left: mob ? 12 : 16, right: mob ? 10 : 14),
       child: Row(children: [

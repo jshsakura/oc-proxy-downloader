@@ -123,6 +123,10 @@ DISK_FULL = "디스크 용량이 부족합니다"
 _DISK_FULL_ERRNOS = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
 
 
+def is_disk_full(error) -> bool:
+    return isinstance(error, OSError) and error.errno in _DISK_FULL_ERRNOS
+
+
 def assert_room_for(file_path, total_size):
     """Refuse a transfer that cannot fit, before it fills the disk."""
     if not total_size:
@@ -239,7 +243,7 @@ async def download_file_content(response, file_path, initial_size, total_size, r
                         downloaded += len(chunk)
                     except OSError as write_error:
                         # Detect file-write errors such as disk space exhaustion
-                        if write_error.errno in _DISK_FULL_ERRNOS:
+                        if is_disk_full(write_error):
                             print(f"[ERROR] 디스크 용량 부족: {write_error}")
 
                             # Stop all pending downloads

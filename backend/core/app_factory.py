@@ -23,6 +23,7 @@ from core.version import CURRENT_VERSION
 
 from services.sse_manager import sse_manager
 from services.download_service import download_service
+from services.extract_service import extract_service
 from api.middleware import log_requests, require_api_auth, _masked_url
 from api.routes import downloads, settings, events, auth, locales
 from api.routes.proxy import router as proxy_router
@@ -145,6 +146,7 @@ async def lifespan(app: FastAPI):
 
     # Start the services
     await sse_manager.start()
+    await extract_service.start()
     await download_service.start()
     print("[LOG] Services started")
 
@@ -154,6 +156,7 @@ async def lifespan(app: FastAPI):
     print("[LOG] *** 애플리케이션 종료 시작 ***")
 
     await _shutdown_step("Download service", download_service.stop)
+    await _shutdown_step("Extract service", extract_service.stop)
     await _shutdown_step("SSE manager", sse_manager.stop)
 
     # Clean up running tasks (exclude the current task to avoid infinite recursion)
@@ -385,6 +388,10 @@ async def _run_migrations():
         ("proxy_pinned", "BOOLEAN DEFAULT 0"),
         # 같은 파일의 대체 링크 묶음 (2026-10)
         ("mirror_urls", "TEXT"),
+        # 받은 압축 풀기 (2027-01)
+        ("extract_state", "VARCHAR"),
+        ("extract_note", "VARCHAR"),
+        ("extract_path", "VARCHAR"),
     ]
 
     try:

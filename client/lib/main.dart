@@ -124,6 +124,34 @@ class Shell extends StatelessWidget {
       transitionBuilder: (child, a) => FadeTransition(opacity: a, child: SlideTransition(position: Tween(begin: const Offset(0, .012), end: Offset.zero).animate(a), child: child)),
       child: KeyedSubtree(key: ValueKey(app.view), child: page),
     );
+    // 답을 기다리는 카드는 떠 있지 않고 본문 위에 자리를 차지합니다. 그래야 단추를 가리지 않습니다.
+    final asks = AnimatedSize(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const SizedBox(width: double.infinity),
+        if (app.afterIn != null)
+          _Ask(
+            icon: const Ico('timer', size: 20, color: _toastInk),
+            title: '${tr(afters[app.after]!)} · ${tr('{n}초 뒤', {'n': app.afterIn!})}',
+            text: tr('다운로드가 모두 끝났습니다.'),
+            no: tr('취소'),
+            onNo: app.cancelAfter,
+          ),
+        if (app.offer.isNotEmpty)
+          _Ask(
+            icon: HostIcon(hostOf(app.offer.first).split('.').reversed.elementAtOrNull(1) ?? '', size: 34),
+            title: tr('다운로드 링크 {n}개를 찾았습니다', {'n': app.offer.length}),
+            text: app.offer.first,
+            yes: tr('받기'),
+            onYes: app.takeOffer,
+            no: tr('닫기'),
+            onNo: () => app.set(() => app.offer = []),
+          ),
+      ]),
+    );
+    final main = Column(children: [asks, Expanded(child: body)]);
     final meter = app.auditing;
     // 홈에서는 쪽 번호를 가리지 않게 그 위로 올립니다.
     final home = app.view == 'home';
@@ -138,37 +166,9 @@ class Shell extends StatelessWidget {
             Padding(
               padding: EdgeInsets.all(mob ? 12 : 18),
               child: mob
-                  ? Column(children: [Expanded(child: body), const SizedBox(height: 10), Dock(app: app, mob: true)])
-                  : Row(children: [Dock(app: app, mob: false), const SizedBox(width: 18), Expanded(child: body)]),
+                  ? Column(children: [Expanded(child: main), const SizedBox(height: 10), Dock(app: app, mob: true)])
+                  : Row(children: [Dock(app: app, mob: false), const SizedBox(width: 18), Expanded(child: main)]),
             ),
-            if (app.offer.isNotEmpty || app.afterIn != null)
-              Positioned(
-                left: mob ? 12 : null,
-                right: mob ? 12 : 18,
-                bottom: lift + (mob ? 52 : 0),
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  if (app.afterIn != null)
-                    _Ask(
-                      width: mob ? null : 380,
-                      icon: const Ico('timer', size: 20, color: _toastInk),
-                      title: '${tr(afters[app.after]!)} · ${tr('{n}초 뒤', {'n': app.afterIn!})}',
-                      text: tr('다운로드가 모두 끝났습니다.'),
-                      no: tr('취소'),
-                      onNo: app.cancelAfter,
-                    ),
-                  if (app.offer.isNotEmpty)
-                    _Ask(
-                      width: mob ? null : 380,
-                      icon: HostIcon(hostOf(app.offer.first).split('.').reversed.elementAtOrNull(1) ?? '', size: 34),
-                      title: tr('다운로드 링크 {n}개를 찾았습니다', {'n': app.offer.length}),
-                      text: app.offer.first,
-                      yes: tr('받기'),
-                      onYes: app.takeOffer,
-                      no: tr('닫기'),
-                      onNo: () => app.set(() => app.offer = []),
-                    ),
-                ]),
-              ),
             if (app.inbox) Positioned(left: mob ? 12 : 112, right: mob ? 12 : null, bottom: mob ? 78 : 18, child: Inbox(app: app, width: mob ? null : 360)),
             if (meter != null)
               Positioned(
@@ -231,15 +231,14 @@ class _Pill extends StatelessWidget {
       );
 }
 
-/// 오른쪽 위에 떠서 답을 기다리는 카드입니다.
+/// 본문 위에서 답을 기다리는 카드입니다.
 class _Ask extends StatelessWidget {
-  const _Ask({required this.icon, required this.title, required this.text, required this.no, required this.onNo, this.yes, this.onYes, this.width});
+  const _Ask({required this.icon, required this.title, required this.text, required this.no, required this.onNo, this.yes, this.onYes});
   final Widget icon;
   final String title, text, no;
   final String? yes;
   final VoidCallback onNo;
   final VoidCallback? onYes;
-  final double? width;
 
   Widget _btn(String t, VoidCallback on, bool main) => Padding(
         padding: const EdgeInsets.only(left: 6),
@@ -256,10 +255,9 @@ class _Ask extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        width: width,
-        margin: const EdgeInsets.only(bottom: 8),
+        margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        decoration: BoxDecoration(color: _toastBg, borderRadius: BorderRadius.circular(14), boxShadow: const [BoxShadow(color: Color(0x47000000), blurRadius: 24, offset: Offset(0, 8))]),
+        decoration: BoxDecoration(color: _toastBg, borderRadius: BorderRadius.circular(14)),
         child: Row(children: [
           icon,
           const SizedBox(width: 12),

@@ -44,6 +44,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt && \
     pip install beautifulsoup4
 
+# 받은 압축을 푸는 7-Zip. 데비안 패키지는 RAR 을 못 푸는 판이 있어 공식 빌드를 쓴다.
+COPY standalone/fetch_7zip.py /tmp/fetch_7zip.py
+RUN python /tmp/fetch_7zip.py /opt/7zip && rm /tmp/fetch_7zip.py
+ENV OC_7ZIP_DIR=/opt/7zip
+
 # Chromium for the in-page-Turnstile fallback (DataNodes/Send.now). Installed into
 # a shared location because the app runs as the unprivileged "appuser", which has
 # no access to root's ~/.cache. --with-deps pulls the X/font/NSS libraries Chromium

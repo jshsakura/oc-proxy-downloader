@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "请在手机上批准登录。账号将自动保存。",
   "terabox_qr_waiting": "等待扫描 · 几分钟后过期",
   "terabox_qr_save_hint": "通过 QR 批准后会自动保存账号，无需密码。",
-  "terabox_cookie_intro": "粘贴 TeraBox 浏览器会话中的 ndus Cookie。如果 QR 登录无法使用，或您的账号通过 Google 或 Apple 登录，请使用此方式。"
+  "terabox_cookie_intro": "粘贴 TeraBox 浏览器会话中的 ndus Cookie。如果 QR 登录无法使用，或您的账号通过 Google 或 Apple 登录，请使用此方式。",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

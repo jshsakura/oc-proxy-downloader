@@ -513,5 +513,7 @@
   "terabox_qr_step_approve": "Подтвердите вход на телефоне. Аккаунт сохранится автоматически.",
   "terabox_qr_waiting": "Ожидание сканирования · код действует несколько минут",
   "terabox_qr_save_hint": "Подтверждение по QR сохраняет аккаунт автоматически. Пароль не нужен.",
-  "terabox_cookie_intro": "Вставьте cookie ndus из сеанса TeraBox в браузере. Используйте этот способ, если вход по QR не работает или ваш аккаунт входит через Google или Apple."
+  "terabox_cookie_intro": "Вставьте cookie ndus из сеанса TeraBox в браузере. Используйте этот способ, если вход по QR не работает или ваш аккаунт входит через Google или Apple.",
+  "extract_not_ready": "Only finished downloads can be unpacked.",
+  "extract_not_archive": "This is not an archive, or the file is no longer in the download folder."
 }

@@ -124,6 +124,12 @@ DEFAULT_CONFIG = {
     # TeraBox answers some anonymous share downloads with a refusal. The `ndus`
     # cookie of a logged-in account is what the web app sends instead.
     "terabox_ndus": "",
+    # Unpack archives once every volume has arrived. Off on a server, where other
+    # programs pick the archives up and a second copy only fills the disk.
+    "auto_extract": os.environ.get("OC_DESKTOP") == "1",
+    # Passwords to try, one per line. Sites use the same one for everything.
+    "archive_passwords": "",
+    "delete_archives_after_extract": False,
 }
 
 # Credentials that must never leave the server in readable form. They grant

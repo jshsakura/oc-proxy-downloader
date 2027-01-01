@@ -97,6 +97,25 @@ class Item {
   int? queue;
   String retryAt = '', action = '', quotaAt = '', stall = '';
 
+  /// 압축 풀기의 상태(waiting, queued, running, done, failed)와 실패한 까닭, 푼 것의 위치입니다.
+  String ex = '', exNote = '', exPath = '';
+  int exPct = 0;
+  bool get unpacking => ex == 'queued' || ex == 'running';
+  bool get exPw => ex == 'failed' && exNote == 'password';
+  bool get archive => st == 'done' && _archive.hasMatch(path);
+
+  /// 다 받은 뒤에 열어 볼 곳입니다. 압축을 풀었으면 푼 것을 가리킵니다.
+  String get place => ex == 'done' && exPath.isNotEmpty ? exPath : path;
+  String get exText => switch (ex) {
+        'waiting' => tr('남은 조각 기다리는 중'),
+        'queued' => tr('압축 풀기 대기'),
+        'running' => '${tr('압축 푸는 중')}${exPct > 0 ? ' $exPct%' : ''}',
+        'done' => tr('압축 풀림'),
+        'failed' => tr(exPw ? '압축 비밀번호 필요' : '압축 풀기 실패'),
+        _ => '',
+      };
+  String get exWhy => tr(_exWhy[exNote] ?? '압축 파일을 풀지 못했습니다.');
+
   /// 자동 재시도가 잡혀 있는지 봅니다. 줄을 서서 기다리는 것도 들어갑니다.
   bool get retrying => (raw == 'failed' || raw == 'pending') && secondsTo(retryAt) > 0;
   String get req => fmtDate(asked);
@@ -123,6 +142,13 @@ class Item {
     url = s('url') ?? url;
     origin = s('original_url') ?? origin;
     path = s('save_path') ?? path;
+    if (j.containsKey('extract_state')) {
+      if (ex != 'running') exPct = 0;
+      ex = s('extract_state') ?? '';
+      if (j['extract_progress'] is num) exPct = (j['extract_progress'] as num).toInt();
+      if (j.containsKey('extract_note')) exNote = s('extract_note') ?? '';
+      if (j.containsKey('extract_path')) exPath = s('extract_path') ?? '';
+    }
     asked = s('requested_at') ?? s('created_at') ?? asked;
     ended = s('finished_at') ?? ended;
     kind = s('failure_kind') ?? kind;
@@ -147,6 +173,7 @@ class Item {
   String get hint {
     if (st == 'fail') return '$note${retryAt.length > 15 ? ' · ${tr('자동 재시도')} ${retryAt.substring(11, 16)}${tries > 0 ? ' (${tr('{n}회 시도', {'n': tries})})' : ''}' : ''}';
     if (stall.isNotEmpty) return stallText;
+    if (st == 'done') return exText;
     if (st == 'wait' && wait > 0) return tr('{t} 후 시작', {'t': mmss(wait)});
     if (st == 'wait' && queue != null && queue! > 1) return tr('순서 대기 {n}번째', {'n': queue!});
     return '';
@@ -164,6 +191,9 @@ class Unit {
   Item get head => item ?? kids.first;
   String get req => head.req;
   List<Item> get all => item == null ? kids : [item!];
+
+  /// 압축을 풀 때 대표가 되는 파일입니다. 압축이 아니거나 덜 받았으면 null 입니다.
+  Item? get pack => all.where((i) => i.ex.isNotEmpty).firstOrNull ?? (st == 'done' ? all.where((i) => i.archive).firstOrNull : null);
 }
 
 class Px {
@@ -184,6 +214,15 @@ class Note {
   final String kind, text, at;
 }
 
+final _archive = RegExp(r'\.(zip|rar|7z|r\d\d|z\d\d|(7z|zip|rar)\.\d{3})$', caseSensitive: false);
+const _exWhy = {
+  'password': '비밀번호가 걸린 압축입니다. 맞는 비밀번호를 넣어 주세요.',
+  'missing_volume': '분할 압축의 조각이 모자랍니다. 빠진 조각을 받은 뒤 다시 푸세요.',
+  'no_space': '압축을 풀 자리가 모자랍니다. 디스크를 비운 뒤 다시 푸세요.',
+  'damaged': '압축 파일이 손상되었습니다. 파일을 다시 받아 주세요.',
+  'write_failed': '저장 위치에 쓰지 못했습니다. 폴더 권한을 확인하세요.',
+  'no_tool': '이 서버에는 압축을 푸는 프로그램(7-Zip)이 없습니다.',
+};
 final _part = RegExp(r'^(.*?)[._ -]?(?:part\d+\.rar|7z\.\d+|z\d+|r\d+)$', caseSensitive: false);
 
 String hostOf(String url) {
@@ -334,12 +373,15 @@ class App extends ChangeNotifier {
       return (t(g?.$1 ?? 'download_failed'), g?.$2 ?? 'fail');
     }
     if (i.st == 'wait' && (i.queue ?? 0) > 1) return (t('download_queue_position', {'n': i.queue}), 'wait');
+    if (i.st == 'done' && i.ex.isNotEmpty) return (i.exText, switch (i.ex) { 'running' => 'down', 'done' => 'done', 'failed' => i.exPw ? 'human' : 'fail', _ => 'wait' });
     return (t('download_${i.raw}'), i.st);
   }
 
   /// 상태에 마우스를 올렸을 때 나오는 자세한 설명입니다.
   String stateTip(Item i) {
     final again = i.retrying;
+    if (i.st == 'done' && i.ex == 'failed') return i.exWhy;
+    if (i.st == 'done' && i.ex == 'done') return '${i.exText}\n${i.exPath}';
     if (again && (i.queue ?? 0) > 1) return t('queue_position_tooltip');
     return [
       if (i.note.isNotEmpty) i.note else stateOf(i).$1,
@@ -363,9 +405,15 @@ class App extends ChangeNotifier {
   /// 설치형이 시스템 알림을 띄우려고 듣습니다.
   void Function(Note, Item?)? onNote;
 
-  /// 받는 중이거나 곧 받을 파일의 수입니다. 자동 재시도를 기다리는 것도 셉니다.
-  int get working => _items.values.where((i) => const ['down', 'parse', 'wait'].contains(i.st) || i.retryAt.isNotEmpty).length;
+  /// 받는 중이거나 곧 받을 파일의 수입니다. 자동 재시도를 기다리는 것과 압축을 푸는 것도 셉니다.
+  int get working => _items.values.where((i) => const ['down', 'parse', 'wait'].contains(i.st) || i.retryAt.isNotEmpty || i.unpacking).length;
   int get failed => _items.values.where((i) => i.st == 'fail').length;
+
+  /// 옛 서버에는 압축 풀기가 없습니다.
+  bool get canUnpack => cfg.containsKey('auto_extract');
+
+  void unpack(Item i, [String password = '']) => run(() => call('POST', '/api/downloads/${i.id}/extract', {'password': password}));
+  void stopUnpack(Item i) => run(() => call('POST', '/api/downloads/${i.id}/extract/cancel'), ok: tr('압축 풀기를 취소했습니다.'));
 
   bool get hasLimit => cfg.containsKey('speed_limit_mb');
   int get limit => (cfg['speed_limit_mb'] as num?)?.round() ?? 0;
@@ -835,6 +883,13 @@ class App extends ChangeNotifier {
       case 'filename_update' || 'file_info_updated' || 'download_updated' || 'proxy_toggled':
         final id = int.tryParse('${d['id']}');
         if (id != null && _items[id] != null) _items[id]!.apply(d as Map<String, dynamic>);
+      case 'extract_update':
+        final it = _items[int.tryParse('${d['id']}')], was = it?.ex;
+        it?.apply(d as Map<String, dynamic>);
+        if (it != null && it.ex != was) {
+          if (it.ex == 'done') say('${tr('압축 풀기 완료')}: ${nameOf(it)}', 'ok', true, it);
+          if (it.ex == 'failed') say('${it.exText}: ${nameOf(it)}', 'fail', true, it);
+        }
       case 'waiting':
         final id = int.tryParse('${d['id']}');
         if (id != null) _items[id]?.wait = (d['remaining'] as num).toInt();
@@ -957,7 +1012,8 @@ class App extends ChangeNotifier {
       u.v = u.kids.fold(0.0, (a, i) => a + i.v);
       final dn = u.kids.where((i) => i.st == 'done').length;
       u.size = tot > 0 ? fmtSize(tot) : '';
-      u.note = tr('분할 {n}개 · {d}/{n} 완료', {'n': u.kids.length, 'd': dn});
+      final ex = u.pack?.exText ?? '';
+      u.note = '${tr('분할 {n}개 · {d}/{n} 완료', {'n': u.kids.length, 'd': dn})}${ex.isEmpty ? '' : ' · $ex'}';
     }
     return out;
   }
