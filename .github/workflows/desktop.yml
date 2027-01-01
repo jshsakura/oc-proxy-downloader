@@ -39,7 +39,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -50,7 +50,7 @@ jobs:
           [ -n "$VERSION" ] || { echo "::error::version.py 에서 버전을 읽지 못했습니다."; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -109,12 +109,13 @@ jobs:
       - name: Start the app and wait for its engine
         run: mkdir -p shots && python standalone/desktop_smoke.py "${{ matrix.target }}" "$APP" "shots/${{ matrix.target }}.png"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && matrix.target != 'linux'
         with:
           name: shots-${{ matrix.target }}
           path: shots/
           retention-days: 7
+          if-no-files-found: ignore
 
       - name: Drive the installed browser with the packaged engine
         env:
@@ -151,7 +152,7 @@ jobs:
           done
           cat ./*.sha256
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ocproxy-${{ matrix.name }}
           path: out/
