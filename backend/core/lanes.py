@@ -55,7 +55,7 @@ async def ordered(parts: List[Tuple[int, int]], fetch: Fetch, lanes: int) -> Asy
     """
     pieces = [_Piece(number, *part) for number, part in enumerate(parts)]
     waiting = deque(pieces)
-    window = lanes * 2  # pieces held in memory at most
+    window = lanes + 2  # pieces held in memory at most
     head = 0
     alive = lanes
     failure = None
