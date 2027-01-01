@@ -95,7 +95,7 @@ class Item {
   double p = 0, v = 0;
   int total = 0, got = 0, tries = 0, wait = 0;
   int? queue;
-  String retryAt = '', action = '', quotaAt = '';
+  String retryAt = '', action = '', quotaAt = '', stall = '';
 
   /// 자동 재시도가 잡혀 있는지 봅니다. 줄을 서서 기다리는 것도 들어갑니다.
   bool get retrying => (raw == 'failed' || raw == 'pending') && secondsTo(retryAt) > 0;
@@ -117,6 +117,7 @@ class Item {
     if (j['progress'] is num) p = (j['progress'] as num).toDouble();
     if (j['download_speed'] is num) v = (j['download_speed'] as num) / 1048576;
     if (st != 'down') v = 0;
+    stall = s('stall') ?? (st == 'down' && v == 0 ? stall : '');
     if (st == 'done') p = 100;
     size = total > 0 ? fmtSize(total) : (s('file_size') ?? size);
     url = s('url') ?? url;
@@ -139,9 +140,13 @@ class Item {
     if (st != 'fail' && j.containsKey('error_message') && j['error_message'] == null) note = '';
   }
 
+  /// 받다가 멈춘 까닭입니다. 다시 받기 시작하면 사라집니다.
+  String get stallText => tr(stall == 'offline' ? '인터넷 연결 대기' : '다시 연결 중');
+
   /// 목록에 붙일 짧은 설명입니다.
   String get hint {
     if (st == 'fail') return '$note${retryAt.length > 15 ? ' · ${tr('자동 재시도')} ${retryAt.substring(11, 16)}${tries > 0 ? ' (${tr('{n}회 시도', {'n': tries})})' : ''}' : ''}';
+    if (stall.isNotEmpty) return stallText;
     if (st == 'wait' && wait > 0) return tr('{t} 후 시작', {'t': mmss(wait)});
     if (st == 'wait' && queue != null && queue! > 1) return tr('순서 대기 {n}번째', {'n': queue!});
     return '';
@@ -314,6 +319,7 @@ class App extends ChangeNotifier {
   /// 상태 문구와 색의 갈래입니다.
   (String, String) stateOf(Item i) {
     if (audits.contains(i.id)) return (t('action_audit_running'), 'down');
+    if (i.stall.isNotEmpty) return (i.stallText, 'wait');
     final left = secondsTo(i.retryAt), far = left >= 3600, again = i.retrying, quota = i.kind == 'daily_quota' && again;
     if (i.wait > 0 && (i.st == 'wait' || i.st == 'parse')) return ('${t('download_waiting_time')} (${mmss(i.wait)})', 'wait');
     if (again && (i.queue ?? 0) > 1) return (far ? t('download_queue_position_at', {'when': _day(i.retryAt), 'n': i.queue}) : t('download_queue_position', {'n': i.queue}), 'wait');

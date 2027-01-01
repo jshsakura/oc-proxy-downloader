@@ -90,3 +90,27 @@ def is_part_already_complete(content_range, part_size: int) -> bool:
     """
     total = complete_length(content_range)
     return total is not None and total == part_size
+
+
+# How much of the tail is asked for again on a resume. Comparing it with what is
+# on disk is the only check that works on every host: signed URLs change their
+# ETag per node, and many servers send none.
+RESUME_OVERLAP = 64 * 1024
+# A tail that does not match is usually the last writes before a power cut, so
+# the first mismatch gives up this much instead of the whole file.
+RESUME_BACKTRACK = 256 * 1024 * 1024
+
+
+class ResumeMismatch(Exception):
+    """The server's bytes differ from the ones already on disk."""
+
+
+def resume_offset(part_size: int) -> int:
+    """Where to resume a ``.part`` of this size, leaving a tail to compare."""
+    return part_size - RESUME_OVERLAP if part_size >= 4 * RESUME_OVERLAP else part_size
+
+
+def content_range_start(content_range):
+    """The first byte a ``206`` really carries, if the header states one."""
+    match = re.match(r"\s*bytes\s+(\d+)-", str(content_range or ""), re.IGNORECASE)
+    return int(match.group(1)) if match else None

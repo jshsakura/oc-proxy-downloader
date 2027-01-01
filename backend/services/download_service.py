@@ -16,6 +16,7 @@ from core import db_async
 from core.models import DownloadRequest, StatusEnum
 from core.db import SessionLocal
 from core.config import get_config
+from core.desktop_browser import is_desktop
 from core.download_core import download_core
 from core.error_messages import (
     auto_retry_budget_exhausted,
@@ -227,12 +228,18 @@ class DownloadService:
 
                 reset_count = 0
                 for req in active_downloads:
+                    reset_count += 1
+                    if is_desktop():
+                        # The app was closed or crashed mid-transfer. Nobody
+                        # pressed stop, so carry on from the .part.
+                        req.status = StatusEnum.pending
+                        req.next_retry_at = None
+                        continue
                     req.status = StatusEnum.stopped
                     # The column name is ``error`` — fixes a bug where it was
                     # mistakenly written as ``error_message`` and vanished as a
                     # transient attribute.
                     req.error = "서버 재시작으로 인한 초기화"
-                    reset_count += 1
 
                 # Policy changes must also invalidate retry timestamps already
                 # stored in the database. Otherwise a block detected by an old

@@ -116,7 +116,7 @@ class TestMidStreamRangeResume:
         monkeypatch.setattr(
             dc,
             "generate_file_path",
-            lambda name, is_temporary=True: str(tmp_path / (f"{name}.part" if is_temporary else name)),
+            lambda name, is_temporary=True, owner=None: str(tmp_path / (f"{name}.part" if is_temporary else name)),
         )
         monkeypatch.setattr(dc.sse_manager, "broadcast_message", AsyncMock())
         monkeypatch.setattr(dc.db_async, "commit", AsyncMock())
@@ -193,7 +193,7 @@ class TestMidStreamRangeResume:
         monkeypatch.setattr(
             dc,
             "generate_file_path",
-            lambda name, is_temporary=True: str(tmp_path / (f"{name}.part" if is_temporary else name)),
+            lambda name, is_temporary=True, owner=None: str(tmp_path / (f"{name}.part" if is_temporary else name)),
         )
         monkeypatch.setattr(dc.sse_manager, "broadcast_message", AsyncMock())
         monkeypatch.setattr(dc.db_async, "commit", AsyncMock())
@@ -628,7 +628,7 @@ class TestSingleFailureRecordingAndStage:
         monkeypatch.setattr(
             dc,
             "generate_file_path",
-            lambda name, is_temporary=True: str(tmp_path / (f"{name}.part" if is_temporary else name)),
+            lambda name, is_temporary=True, owner=None: str(tmp_path / (f"{name}.part" if is_temporary else name)),
         )
         monkeypatch.setattr(dc.sse_manager, "broadcast_message", AsyncMock())
         monkeypatch.setattr(dc.db_async, "commit", AsyncMock())

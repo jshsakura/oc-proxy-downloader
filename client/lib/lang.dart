@@ -46,6 +46,8 @@ const _en = {
   '로컬 모드로 전환': 'Switch to local',
   '프록시 모드로 전환': 'Switch to proxy',
   '분할 파일 펼치기': 'Show parts',
+  '인터넷 연결 대기': 'Waiting for internet',
+  '다시 연결 중': 'Reconnecting',
   '파일명 확인 중': 'Getting the file name',
   '자동 재시도': 'Auto retry',
   '{n}회 시도': 'tried {n} times',
