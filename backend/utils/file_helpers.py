@@ -7,6 +7,8 @@ from core import cancel_signal
 from core import db_async
 from core import live_progress
 import asyncio
+import errno
+import shutil
 import time
 import re
 import os
@@ -14,8 +16,9 @@ from pathlib import Path
 from urllib.parse import unquote
 from sqlalchemy import and_
 from core.models import StatusEnum, DownloadRequest
-from core.config import get_config, get_download_path
-from core.i18n import get_translations
+from core.config import get_download_path
+from core.resume import RESUME_BACKTRACK, ResumeMismatch
+from core.throttle import throttle
 from utils.sse import send_sse_message
 from services.sse_manager import sse_manager
 # The legacy synchronous download manager has been removed
@@ -60,8 +63,89 @@ def disk_file_name(filename):
     return stem + suffix
 
 
-def generate_file_path(filename, is_temporary=True):
-    """Generate a file save path"""
+# Which download writes to which ``.part``. A path is chosen before the first byte
+# arrives, so looking at the disk alone would hand one name to two downloads that
+# start together, and both would write into the same file.
+_part_owners = {}
+
+# Read size, and how often a transfer looks up from its work.
+_READ_SIZE = 64 * 1024
+_CHECK_BYTES = 1024 * 1024
+_CHECK_SEC = 1.0
+# Antivirus and indexers hold a fresh file for a moment on Windows.
+_RENAME_ATTEMPTS = 6
+_RENAME_WAIT_SEC = 1.0
+
+
+def claim_part(path, owner) -> bool:
+    """Reserve a path for a download. False when another one is using it."""
+    return _part_owners.setdefault(str(path), owner) == owner
+
+
+def release_parts(owner) -> None:
+    for path in [p for p, held_by in _part_owners.items() if held_by == owner]:
+        del _part_owners[path]
+
+
+def ensure_own_part(req) -> bool:
+    """Move a download off a path another one is writing to. True if it moved."""
+    if claim_part(req.save_path, req.id):
+        return False
+    req.save_path = generate_file_path(
+        req.file_name or f"download_{req.id}", is_temporary=True, owner=req.id)
+    return True
+
+
+async def finish_part(part_path):
+    """Give a finished ``.part`` its real name without replacing another file."""
+    final_path = get_final_file_path(part_path)
+    if final_path == part_path:
+        return part_path
+    target = Path(final_path)
+    counter = 1
+    while target.exists():
+        target = Path(final_path).with_name(
+            f"{Path(final_path).stem}({counter}){Path(final_path).suffix}")
+        counter += 1
+    for attempt in range(1, _RENAME_ATTEMPTS + 1):
+        try:
+            os.rename(part_path, target)
+            return str(target)
+        except OSError as error:
+            print(f"[WARNING] 파일 이름 바꾸기 실패 {attempt}/{_RENAME_ATTEMPTS}: {error}")
+            if attempt == _RENAME_ATTEMPTS:
+                raise Exception(f"완료한 파일의 이름을 바꾸지 못했습니다: {error}") from error
+            await asyncio.sleep(_RENAME_WAIT_SEC)
+
+
+# error_messages.py recognises this text and words it in the user's language.
+DISK_FULL = "디스크 용량이 부족합니다"
+_DISK_FULL_ERRNOS = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+
+
+def assert_room_for(file_path, total_size):
+    """Refuse a transfer that cannot fit, before it fills the disk."""
+    if not total_size:
+        return
+    path = Path(file_path)
+    held = path.stat().st_size if path.exists() else 0
+    if total_size - held > shutil.disk_usage(path.parent).free:
+        raise Exception(DISK_FULL)
+
+
+def _drop_bad_tail(file, size, req):
+    """Cut a tail the server disagrees with; the whole part on a repeat."""
+    if not file.name.endswith(PART_SUFFIX):
+        return  # a file the user already has is never cut
+    again = getattr(req, "_resume_mismatched", False)
+    req._resume_mismatched = True
+    keep = 0 if again else max(0, size - RESUME_BACKTRACK)
+    file.truncate(keep)
+    print(f"[WARNING] 이어받기 내용이 서버와 다름 - {size} 중 {keep} bytes 만 남김")
+
+
+def generate_file_path(filename, is_temporary=True, owner=None):
+    """Generate a file save path, reserved for ``owner`` when one is given"""
     download_dir = get_download_path()
 
     file_path = download_dir / disk_file_name(filename)
@@ -69,7 +153,11 @@ def generate_file_path(filename, is_temporary=True):
     # Handle duplicate file names
     counter = 1
     original_path = file_path
-    while file_path.exists() or file_path.with_suffix(file_path.suffix + PART_SUFFIX).exists():
+    while (
+        file_path.exists()
+        or file_path.with_suffix(file_path.suffix + PART_SUFFIX).exists()
+        or _part_owners.get(str(file_path) + PART_SUFFIX, owner) != owner
+    ):
         stem = original_path.stem
         suffix = original_path.suffix
         file_path = original_path.parent / f"{stem}({counter}){suffix}"
@@ -78,6 +166,8 @@ def generate_file_path(filename, is_temporary=True):
     # Add the .part extension while downloading
     if is_temporary:
         file_path = file_path.with_suffix(file_path.suffix + PART_SUFFIX)
+        if owner is not None:
+            claim_part(file_path, owner)
 
     return str(file_path)
 
@@ -124,20 +214,32 @@ async def download_file_content(response, file_path, initial_size, total_size, r
     """Perform the actual file download"""
     downloaded = initial_size
     last_update_size = downloaded
-    chunk_count = 0
+    checked_size = downloaded
+    checked_at = time.monotonic()
+    assert_room_for(file_path, total_size)
 
     try:
-        with open(file_path, 'ab' if initial_size > 0 else 'wb') as f:
-            async for chunk in response.content.iter_chunked(8192):
+        with open(file_path, 'r+b' if initial_size > 0 else 'wb') as f:
+            # The resumed body repeats the tail of the file. Only bytes that
+            # match it prove that this is still the same file.
+            f.seek(initial_size)
+            tail = f.read() if initial_size > 0 else b""
+            part_size = f.tell()
+            f.seek(initial_size)
+            async for chunk in response.content.iter_chunked(_READ_SIZE):
+                if tail:
+                    seen = min(len(tail), len(chunk))
+                    if chunk[:seen] != tail[:seen]:
+                        _drop_bad_tail(f, part_size, req)
+                        raise ResumeMismatch("받아 둔 내용이 서버의 파일과 달라 전송이 중간에 끊겼습니다")
+                    tail = tail[seen:]
                 if chunk:
                     try:
                         f.write(chunk)
                         downloaded += len(chunk)
-                        chunk_count += 1
                     except OSError as write_error:
                         # Detect file-write errors such as disk space exhaustion
-                        error_msg = str(write_error).lower()
-                        if any(keyword in error_msg for keyword in ['disk full', 'no space', 'not enough space', 'insufficient disk space', 'space remaining', '28']):
+                        if write_error.errno in _DISK_FULL_ERRNOS:
                             print(f"[ERROR] 디스크 용량 부족: {write_error}")
 
                             # Stop all pending downloads
@@ -174,16 +276,7 @@ async def download_file_content(response, file_path, initial_size, total_size, r
                             except Exception as stop_error:
                                 print(f"[WARNING] 대기중 다운로드 정지 실패: {stop_error}")
 
-                            # Get the error message in the user's language
-                            try:
-                                config = get_config()
-                                user_language = config.get("language", "ko")
-                                translations = get_translations(user_language)
-                                disk_full_msg = translations.get("disk_full_error", "디스크 용량이 부족합니다. 저장 공간을 확보한 후 다시 시도해주세요.")
-                                raise Exception(disk_full_msg)
-                            except Exception:
-                                # Default message if translation loading fails
-                                raise Exception("디스크 용량이 부족합니다. 저장 공간을 확보한 후 다시 시도해주세요.")
+                            raise Exception(DISK_FULL)
                         else:
                             print(f"[ERROR] 파일 쓰기 오류: {write_error}")
                             raise Exception(f"파일 쓰기 실패: {str(write_error)}")
@@ -191,8 +284,17 @@ async def download_file_content(response, file_path, initial_size, total_size, r
                         print(f"[ERROR] 파일 쓰기 중 알 수 없는 오류: {write_error}")
                         raise
 
-                # Performance improvement: widen the check interval (every 128 chunks = every 1MB)
-                if cancel_signal.is_cancelled(req.id) or chunk_count % 128 == 0:
+                await throttle.wait(len(chunk))
+
+                # Look up every 1MB, and every second on a slow line.
+                now = time.monotonic()
+                if (
+                    cancel_signal.is_cancelled(req.id)
+                    or downloaded - checked_size >= _CHECK_BYTES
+                    or now - checked_at >= _CHECK_SEC
+                ):
+                    checked_size = downloaded
+                    checked_at = now
                     # Check for a download stop
                     if not cancel_signal.is_cancelled(req.id):
                         await db_async.refresh(db, req)

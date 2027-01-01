@@ -1,0 +1,157 @@
+name: Desktop app (Windows, macOS, Linux)
+
+# client/ 의 플러터 앱과 다운로드 엔진(PyInstaller)을 한 묶음으로 만든다.
+# 서버 없이 혼자 도는 앱이라, 만든 묶음을 실제로 켜서 엔진이 응답하는지까지 본다.
+on:
+  push:
+    branches: ["feat/desktop-app"]
+    paths: ["client/**", "backend/**", "standalone/engine.spec", "standalone/installer.iss", "standalone/desktop_smoke.py", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+  # release.yml 이 태그를 넘겨 부른다. 산출물은 릴리스에 붙는다.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.44.0"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: windows, name: windows-x64 }
+          - { os: macos-latest, target: macos, name: macos-arm64 }
+          - { os: ubuntu-22.04, target: linux, name: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      # 버전의 정본은 backend/core/version.py 하나다.
+      - name: Read version
+        run: |
+          VERSION=$(sed -nE 's/^CURRENT_VERSION *= *"v?([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' backend/core/version.py)
+          [ -n "$VERSION" ] || { echo "::error::version.py 에서 버전을 읽지 못했습니다."; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Linux build tools
+        if: matrix.target == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libayatana-appindicator3-dev xvfb
+
+      - name: Install engine dependencies
+        run: pip install -r backend/requirements.txt pyinstaller pytest pytest-asyncio
+
+      - name: Engine tests for the desktop mode
+        working-directory: backend
+        run: python -m pytest tests/test_desktop_mode.py tests/test_browser_solver.py -q
+
+      - name: Build engine
+        working-directory: standalone
+        env:
+          PYTHONPATH: ../backend
+          OC_CONFIG_DIR: ${{ runner.temp }}/engine-config
+        run: python -m PyInstaller --noconfirm engine.spec
+
+      - name: Build app
+        working-directory: client
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter build ${{ matrix.target }} --release --build-name "$VERSION"
+
+      - name: Put the engine inside the app
+        run: |
+          case "${{ matrix.target }}" in
+            windows) APP=client/build/windows/x64/runner/Release; DEST="$APP/engine" ;;
+            linux)   APP=client/build/linux/x64/release/bundle;   DEST="$APP/engine" ;;
+            macos)   APP=client/build/macos/Build/Products/Release/ocproxy.app; DEST="$APP/Contents/Resources/engine" ;;
+          esac
+          cp -R standalone/dist/engine "$DEST"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "ENGINE=$DEST/ocproxy-engine" >> "$GITHUB_ENV"
+
+      # 엔진을 넣으면 앱의 서명이 깨진다. 개발자 인증서가 없으므로 임시 서명만 다시 한다.
+      - name: Ad-hoc sign (macOS)
+        if: matrix.target == 'macos'
+        run: codesign --force --deep --sign - "$APP"
+
+      # 파일이 있다고 도는 것은 아니다. 앱을 켜서 앱이 엔진을 띄우고 엔진이 대답하는지 본다.
+      - name: Start the app and wait for its engine
+        run: mkdir -p shots && python standalone/desktop_smoke.py "${{ matrix.target }}" "$APP" "shots/${{ matrix.target }}.png"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.target != 'linux'
+        with:
+          name: shots-${{ matrix.target }}
+          path: shots/
+          retention-days: 7
+
+      - name: Drive the installed browser with the packaged engine
+        env:
+          OC_DESKTOP: "1"
+          OC_CONFIG_DIR: ${{ runner.temp }}/browser-config
+        run: |
+          RUN=""; [ "${{ matrix.target }}" = linux ] && RUN="xvfb-run -a"
+          $RUN "$ENGINE" --check-browser https://example.com
+
+      - name: Installer (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$env:VERSION" standalone\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Disk image (macOS)
+        if: matrix.target == 'macos'
+        run: |
+          mkdir -p out/dmg && cp -R "$APP" out/dmg/ && ln -s /Applications out/dmg/Applications
+          hdiutil create -volname ocproxy -srcfolder out/dmg -ov -format UDZO "out/ocproxy-$VERSION-${{ matrix.name }}.dmg"
+          rm -rf out/dmg
+
+      - name: Archive (Linux)
+        if: matrix.target == 'linux'
+        run: mkdir -p out && tar -C "$APP" -czf "out/ocproxy-$VERSION-${{ matrix.name }}.tar.gz" .
+
+      - name: Checksum
+        working-directory: out
+        run: |
+          for f in ocproxy-*; do
+            python -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()+' *'+sys.argv[1])" "$f" > "$f.sha256"
+          done
+          cat ./*.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ocproxy-${{ matrix.name }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error

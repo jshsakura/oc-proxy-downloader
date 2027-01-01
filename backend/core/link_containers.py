@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from patchright.sync_api import Error as BrowserError
 
 from core import browser_solver as browser
+from core.desktop_browser import launch
 from core.hoster_common import HosterParseError
 from core.host_policy import canonical_host
 from core.config import CONFIG_DIR
@@ -220,7 +221,7 @@ def resolve_container_sync(url, skip_hosts=()):
             signal_parse_started()
             deadline = browser.Deadline(900)
         with browser.sync_playwright() as pw:
-            instance = pw.chromium.launch(headless=False)
+            instance = launch(pw)
             try:
                 context = instance.new_context(viewport=browser.VIEWPORT)
 

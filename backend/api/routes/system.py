@@ -5,6 +5,8 @@ import psutil
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from core.hoster_labels import supported_domains
+
 router = APIRouter(prefix="/api", tags=["system"])
 _PROCESS = psutil.Process()
 # Prime both CPU counters so later interval=None calls return a delta (non-blocking)
@@ -36,6 +38,12 @@ def log_client_error(err: ClientError):
         if err.stack:
             f.write(f"stack={err.stack}\n")
     return {"ok": True}
+
+
+@router.get("/hosters")
+def get_supported_hosters():
+    """Domains the desktop app looks for in copied text and dropped files."""
+    return {"domains": supported_domains()}
 
 
 @router.get("/system/stats")

@@ -16,6 +16,8 @@ import os
 import sys
 import tempfile
 
+import pytest
+
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
@@ -28,3 +30,11 @@ if BACKEND_DIR not in sys.path:
 _TEST_CONFIG_DIR = tempfile.mkdtemp(prefix="oc_test_config_")
 os.environ["OC_CONFIG_DIR"] = _TEST_CONFIG_DIR
 os.environ.pop("CONFIG_PATH", None)
+
+
+@pytest.fixture(autouse=True)
+def _online(monkeypatch):
+    """Tests must not depend on whether this machine reaches the internet."""
+    async def online(*_):
+        return True
+    monkeypatch.setattr("core.download_core.is_online", online)

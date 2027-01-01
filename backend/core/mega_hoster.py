@@ -23,6 +23,7 @@ import aiohttp
 from Crypto.Cipher import AES
 from Crypto.Util import Counter
 
+from core.throttle import throttle
 from core.mega_crypto import (
     A32,
     a32_to_bytes,
@@ -241,6 +242,7 @@ async def download_mega_file(
                 out.write(plain)
                 mac.update(plain)
                 downloaded += length
+                await throttle.wait(length)
                 if progress_cb:
                     progress_cb(downloaded, info.size)
 

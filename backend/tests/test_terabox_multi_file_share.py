@@ -58,7 +58,7 @@ def core_with(monkeypatch, parse):
     monkeypatch.setattr(core, "_download_file_directly", AsyncMock())
     monkeypatch.setattr(core, "_delayed_start_next_pending", AsyncMock())
     monkeypatch.setattr(dc.sse_manager, "broadcast_message", events)
-    monkeypatch.setattr(dc, "generate_file_path", lambda name, is_temporary=True: f"/fixture/{name}.part")
+    monkeypatch.setattr(dc, "generate_file_path", lambda name, is_temporary=True, owner=None: f"/fixture/{name}.part")
     return core, events
 
 

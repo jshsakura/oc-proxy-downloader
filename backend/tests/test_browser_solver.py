@@ -346,18 +346,18 @@ def test_redirected_akirabox_page_keeps_both_hoster_domains_cookies():
 
 
 def test_no_proxy_mapping_means_no_browser_proxy():
-    assert bs._proxy_settings(None) is None
-    assert bs._proxy_settings({}) is None
+    assert bs.proxy_settings(None) is None
+    assert bs.proxy_settings({}) is None
 
 
 def test_https_proxy_wins_and_becomes_a_server_entry():
-    settings = bs._proxy_settings({"http": "http://1.1.1.1:1", "https": "http://2.2.2.2:8080"})
+    settings = bs.proxy_settings({"http": "http://1.1.1.1:1", "https": "http://2.2.2.2:8080"})
     assert settings == {"server": "http://2.2.2.2:8080"}
 
 
 def test_proxy_credentials_are_split_out_of_the_url():
     """Chromium ignores userinfo in --proxy-server, so it must be passed apart."""
-    settings = bs._proxy_settings({"https": "http://bob:s3cret@10.0.0.5:3128"})
+    settings = bs.proxy_settings({"https": "http://bob:s3cret@10.0.0.5:3128"})
     assert settings == {
         "server": "http://10.0.0.5:3128",
         "username": "bob",

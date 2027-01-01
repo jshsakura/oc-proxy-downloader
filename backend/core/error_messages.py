@@ -218,6 +218,8 @@ class ClassifiedError:
             cause_key = "failure_cause_multiple"
         elif "지원하지" in lowered or "미지원" in lowered:
             cause_key = "failure_cause_unsupported"
+        elif "디스크 용량이 부족" in lowered or "no space left" in lowered:
+            cause_key = "disk_full_error"
         else:
             cause_key = f"kind_{self.kind}"
         cause = _failure_phrase(language, cause_key)
@@ -244,6 +246,16 @@ class ClassifiedError:
 #   2. Then 1fichier's own block messages (the Korean prefix the parser raises).
 #   3. Finally, generic HTTP/network patterns.
 _RULES: Tuple[Tuple[str, str, str, str, bool], ...] = (
+    # --- this machine, not the host ---
+    ("디스크 용량이 부족", "저장할 디스크의 공간이 모자랍니다",
+     "공간을 비운 뒤 다시 받기를 누르세요. 받아 둔 부분부터 이어받습니다.",
+     KIND_UNKNOWN, False),
+    ("no space left", "저장할 디스크의 공간이 모자랍니다",
+     "공간을 비운 뒤 다시 받기를 누르세요. 받아 둔 부분부터 이어받습니다.",
+     KIND_UNKNOWN, False),
+    ("이름을 바꾸지 못했습니다", "파일은 다 받았지만 이름을 바꾸지 못했습니다",
+     "백신이나 다른 프로그램이 파일을 쓰고 있는지 확인하세요. 다시 시도하면 새로 받지 않고 마무리만 합니다.",
+     KIND_TRANSIENT, False),
     # Composite mirror errors must be classified before their nested host
     # messages. A dead GoFile/MegaUp mirror does not make every MultiUp mirror
     # dead, and the user needs the full per-mirror explanation.
@@ -563,6 +575,9 @@ _RULES: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("docker 버전에서만 지원됩니다", "이 링크는 브라우저 캡차 우회가 필요해 Docker 버전에서만 받을 수 있습니다",
      "Windows/standalone 빌드에는 브라우저가 포함되어 있지 않습니다. Docker 로 실행하거나 다른 미러를 사용하세요.",
      KIND_BLOCKED, True),
+    ("google chrome 이나 microsoft edge", "이 링크를 받으려면 크롬이나 엣지가 필요합니다",
+     "Google Chrome 이나 Microsoft Edge 를 설치한 뒤 다시 시도하세요.",
+     KIND_BLOCKED, True),
     ("cloudflare", "Cloudflare 챌린지 또는 보안 검사에 막혔습니다",
      "잠시 후 다시 시도하거나 다른 네트워크/프록시로 시도하세요.",
      KIND_CLOUDFLARE, False),
@@ -697,6 +712,12 @@ _RULES: Tuple[Tuple[str, str, str, str, bool], ...] = (
     # before Content-Length was met (flaky node / CDN reset). Resumable via Range.
     ("payload is not completed", "다운로드 중 연결이 끊겨 파일을 다 받지 못했습니다",
      "받아둔 부분은 보존합니다. 원인을 확인한 뒤 수동으로 다시 시작하면 서버의 지원 여부에 따라 이어받기를 시도합니다.",
+     KIND_TRANSIENT, False),
+    ("전송이 중간에 끊겼습니다", "다운로드 중 연결이 끊겨 파일을 다 받지 못했습니다",
+     "받아둔 부분은 보존하고 이어받습니다.",
+     KIND_TRANSIENT, False),
+    ("server disconnected", "호스터 서버가 연결을 끊었습니다",
+     "잠시 후 다시 시도하세요. 받아둔 부분은 보존합니다.",
      KIND_TRANSIENT, False),
     ("not enough data to satisfy content length", "다운로드 중 연결이 끊겨 파일을 다 받지 못했습니다",
      "받아둔 부분은 보존합니다. 원인을 확인한 뒤 수동으로 다시 시작하면 서버의 지원 여부에 따라 이어받기를 시도합니다.",

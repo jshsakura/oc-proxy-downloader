@@ -4,6 +4,7 @@ import hashlib
 import json
 from urllib.parse import urlparse
 
+from core.desktop_browser import launch
 from core.hoster_common import HosterParseError, _raise_for_dead_page
 
 
@@ -25,7 +26,7 @@ def resolve_gofile_website(url, content_id):
     browser._require_display()
     deadline = browser.Deadline(120)
     with browser._queued_browser_slot("gofile.io", deadline), browser.sync_playwright() as pw:
-        instance = pw.chromium.launch(headless=False)
+        instance = launch(pw)
         page = None
         try:
             context = instance.new_context(viewport=browser.VIEWPORT)

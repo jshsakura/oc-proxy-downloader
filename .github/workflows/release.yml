@@ -163,7 +163,7 @@ jobs:
   # ---------------------------------------------------------------------------
   build-macos-arm64:
     needs: prepare
-    runs-on: macos-14   # Apple Silicon (arm64) 러너
+    runs-on: macos-latest   # Apple Silicon (arm64) 러너
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -317,10 +317,19 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
+  # 단독 설치형 앱 (플러터 화면 + 내장 엔진): setup.exe, dmg, tar.gz
+  # ---------------------------------------------------------------------------
+  build-desktop:
+    needs: prepare
+    uses: ./.github/workflows/desktop.yml
+    with:
+      ref: ${{ needs.prepare.outputs.tag_ref }}
+
+  # ---------------------------------------------------------------------------
   # GitHub Release 생성 + 산출물 첨부
   # ---------------------------------------------------------------------------
   release:
-    needs: [prepare, build-windows, build-macos-arm64, build-linux-x64]
+    needs: [prepare, build-windows, build-macos-arm64, build-linux-x64, build-desktop]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -347,6 +356,13 @@ jobs:
           name: oc-proxy-downloader-linux-x64
           path: ./artifacts
 
+      - name: Download desktop app artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ocproxy-*
+          merge-multiple: true
+          path: ./artifacts
+
       - name: Compose release notes
         id: notes
         shell: bash
@@ -367,7 +383,13 @@ jobs:
             echo "notes<<__EOF__"
             echo "## OC Proxy Downloader ${VERSION_NO_V}"
             echo
-            echo "### Downloads"
+            echo "### 설치형 앱 (서버 없이 혼자 실행)"
+            echo "- **Windows (x64)**: \`ocproxy-${VERSION_NO_V}-windows-x64-setup.exe\`"
+            echo "- **macOS (Apple Silicon)**: \`ocproxy-${VERSION_NO_V}-macos-arm64.dmg\`"
+            echo "- **Linux (x86_64)**: \`ocproxy-${VERSION_NO_V}-linux-x64.tar.gz\`"
+            echo "  > 코드 서명이 없어 처음 실행할 때 경고가 나옵니다. 일부 사이트는 크롬이나 엣지가 깔려 있어야 받을 수 있습니다."
+            echo
+            echo "### 기존 웹 화면 버전"
             echo "- 🪟 **Windows (x64)**: \`oc-proxy-downloader-${VERSION_NO_V}-win-x64.exe\` (첨부 파일 참고)"
             echo "- 🍎 **macOS (Apple Silicon, arm64)**: \`oc-proxy-downloader-${VERSION_NO_V}-macos-arm64.zip\`"
             echo "  > 처음 실행 시 Gatekeeper 가 차단할 수 있습니다."
@@ -391,6 +413,7 @@ jobs:
           files: |
             artifacts/*.exe
             artifacts/*.zip
+            artifacts/*.dmg
             artifacts/*.tar.gz
             artifacts/*.sha256
           draft: false
