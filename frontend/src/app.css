@@ -1,6 +1,19 @@
+/* 글꼴을 함께 싣습니다. 글꼴이 깔리지 않았거나 인터넷이 막힌 곳에서도 같은 모양으로 나옵니다.
+   드물게 쓰는 한글은 Rare 에 따로 두어, 그 글자가 나올 때만 받습니다. */
+@font-face { font-family: 'Ocproxy Sans KR'; font-weight: 400; font-display: swap; src: url('./assets/fonts/OcproxySansKR-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'Ocproxy Sans KR'; font-weight: 500; font-display: swap; src: url('./assets/fonts/OcproxySansKR-Medium.woff2') format('woff2'); }
+@font-face { font-family: 'Ocproxy Sans KR'; font-weight: 700; font-display: swap; src: url('./assets/fonts/OcproxySansKR-Bold.woff2') format('woff2'); }
+@font-face { font-family: 'Ocproxy Sans KR Rare'; font-weight: 400; font-display: swap; src: url('./assets/fonts/OcproxySansKR-Regular-rare.woff2') format('woff2'); }
+@font-face { font-family: 'Ocproxy Sans KR Rare'; font-weight: 500; font-display: swap; src: url('./assets/fonts/OcproxySansKR-Medium-rare.woff2') format('woff2'); }
+@font-face { font-family: 'Ocproxy Sans KR Rare'; font-weight: 700; font-display: swap; src: url('./assets/fonts/OcproxySansKR-Bold-rare.woff2') format('woff2'); }
+@font-face { font-family: 'Monoton'; font-weight: 400; font-display: swap; src: url('./assets/fonts/Monoton.woff2') format('woff2'); }
+
+/* 브라우저는 입력칸과 단추에 글꼴을 물려주지 않습니다. */
+button, input, select, textarea { font-family: inherit; }
+
 :root {
   color-scheme: light;
-  --font-sans: 'Nanum Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol';
+  --font-sans: 'Ocproxy Sans KR', 'Ocproxy Sans KR Rare', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol';
   --font-logo: 'Monoton', cursive, sans-serif;
   --date-icon-filter: none;
 
