@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ocproxy/app.dart';
+import 'package:ocproxy/home.dart';
 import 'package:ocproxy/plat.dart';
+import 'package:ocproxy/ui.dart';
 
 /// 정해 둔 대로 답하는 서버입니다.
 class Server {
@@ -88,6 +90,42 @@ void main() {
     }
     app.onEvent('{"type":"status_update","data":{"id":1,"status":"done"}}');
     expect(app.items.single.st, 'done');
+  });
+
+  test('진행률만 바뀐 이벤트는 따로 그리지 않고, 상태가 바뀌면 바로 그린다', () async {
+    server.answers.addAll(_healthy([_row(1, 'a.zip', 'downloading')]));
+    await app.boot();
+    var drawn = 0;
+    app.addListener(() => drawn++);
+    app.onEvent('{"type":"status_update","data":{"id":1,"status":"downloading","progress":40}}');
+    expect(drawn, 0);
+    expect(app.units().single.p, 40);
+    app.onEvent('{"type":"status_update","data":{"id":1,"status":"done"}}');
+    expect(drawn, greaterThan(0));
+  });
+
+  testWidgets('표의 줄은 값이 바뀌면 새로 그려진다', (t) async {
+    t.view.physicalSize = const Size(1280, 800);
+    t.view.devicePixelRatio = 1;
+    await t.runAsync(() async {
+      server.answers.addAll(_healthy([_row(1, 'a.zip', 'stopped'), _row(2, 'b.zip', 'stopped')]));
+      await app.boot();
+    });
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: ListenableBuilder(listenable: app, builder: (_, _) => Home(app: app)))));
+    Future<void> see(void Function() f, Finder what, int n) async {
+      f();
+      await t.pump();
+      expect(what, findsNWidgets(n));
+    }
+
+    await see(() => app.onEvent('{"type":"filename_update","data":{"id":2,"filename":"new.zip"}}'), find.text('new.zip', findRichText: true), 1);
+    await see(() => app.set(() => app.words = {...app.words, 'download_stopped': '멈춤'}), find.text('멈춤'), 2);
+    await see(() => app.onEvent('{"type":"status_update","data":{"id":1,"status":"downloading"}}'), find.byType(Spin), 1);
+    await see(() => app.onEvent('{"type":"status_update","data":{"id":1,"status":"done"}}'), find.byType(Spin), 0);
+    await t.pumpWidget(const SizedBox());
+    // 이벤트가 걸어 둔 시계를 시험이 끝나기 전에 치웁니다.
+    app.dispose();
+    app = await t.runAsync(() async => App()) as App;
   });
 
   test('없는 파일을 열면 까닭이 돌아온다', () async {

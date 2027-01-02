@@ -355,7 +355,7 @@ class Home extends StatelessWidget {
                 padding: EdgeInsets.symmetric(horizontal: mob ? 12 : 16),
                 decoration: BoxDecoration(color: hit, borderRadius: BorderRadius.circular(11)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (app.adding) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: deep)) else const Ico('down', size: 16, color: deep, spot: deep),
+                  if (app.adding) const Spin(size: 16, color: deep) else const Ico('down', size: 16, color: deep, spot: deep),
                   if (!mob) ...[const SizedBox(width: 7), Text(app.adding ? tr('추가 중') : app.t('proxy_add_button'), style: ts(13, deep, w: FontWeight.w700))],
                 ]),
               ),
@@ -487,10 +487,8 @@ class Home extends StatelessWidget {
   /// 줄 바탕이 진행률만큼 차오릅니다.
   Widget _fill(double v, bool live, Pal p, Widget child) => Stack(children: [
         Positioned.fill(
-          child: AnimatedFractionallySizedBox(
-            duration: const Duration(milliseconds: 950),
-            alignment: Alignment.centerLeft,
-            widthFactor: (v / 100).clamp(0.0, 1.0),
+          child: Grow(
+            v / 100,
             child: DecoratedBox(decoration: BoxDecoration(color: Color.lerp(p.card, p.ink, live ? .06 : .03), border: Border(bottom: BorderSide(color: live ? hit : p.up, width: live ? 3 : 2)))),
           ),
         ),

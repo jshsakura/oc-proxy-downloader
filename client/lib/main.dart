@@ -221,7 +221,7 @@ class Shell extends StatelessWidget {
                             liveRegion: true,
                             child: _Pill(children: [
                               app.toast!.kind == 'busy'
-                                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF8ECBFF)))
+                                  ? const Spin(size: 16, color: Color(0xFF8ECBFF))
                                   : Ico(_kindIcon(app.toast!.kind), size: 17, color: _kindColor(app.toast!.kind), spot: _kindColor(app.toast!.kind)),
                               const SizedBox(width: 8),
                               Flexible(child: Text(app.toast!.text, style: ts(13, _toastInk, h: 1.45))),

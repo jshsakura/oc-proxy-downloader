@@ -507,10 +507,15 @@ class App extends ChangeNotifier {
   Pal get pal => pals.firstWhere((p) => p.key == theme, orElse: () => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark ? pals[1] : pals[0]);
   List<Item> get items => _itemsMemo ??= _items.values.toList()..sort((a, b) => b.id.compareTo(a.id));
 
-  @override
-  void notifyListeners() {
+  /// 값이 바뀌었으니 목록을 다음에 쓸 때 다시 만들게 합니다.
+  void _forget() {
     _itemsMemo = null;
     _unitsMemo = null;
+  }
+
+  @override
+  void notifyListeners() {
+    _forget();
     // 탭이 가려지면 화면 그리기가 멈추므로 제목은 여기서 바로 바꿉니다.
     final now = title;
     if (now != _title) setTitle(_title = now);
@@ -970,7 +975,8 @@ class App extends ChangeNotifier {
     final type = '${m['type']}', d = m['data'];
     switch (type) {
       case 'status_update':
-        _update(d as Map<String, dynamic>);
+        // 숫자만 바뀌었으면 1초마다 도는 [_tick] 이 한꺼번에 그립니다.
+        if (!_update(d as Map<String, dynamic>)) return _forget();
       case 'batch_status_update':
         for (final r in d as List) {
           _update(r as Map<String, dynamic>);
@@ -1031,18 +1037,18 @@ class App extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 상태가 바뀌는 순간을 알림으로 남깁니다.
-  void _update(Map<String, dynamic> j) {
+  /// 상태가 바뀌는 순간을 알림으로 남깁니다. 상태나 줄 수가 바뀌었으면 true 입니다.
+  bool _update(Map<String, dynamic> j) {
     final id = int.tryParse('${j['id']}');
-    if (id == null) return;
+    if (id == null) return false;
     final known = _items[id], before = known?.st;
     final i = _items[id] ??= Item(id);
     i.apply(j);
     if (known == null) {
       _later();
-      return;
+      return true;
     }
-    if (before == i.st) return;
+    if (before == i.st) return false;
     _later();
     final n = i.name.isEmpty ? '#$id' : i.name;
     switch (i.st) {
@@ -1054,6 +1060,7 @@ class App extends ChangeNotifier {
       case 'down' when before == 'parse' || before == 'wait':
         say('${tr('다운로드 시작')}: $n', 'info');
     }
+    return true;
   }
 
   List<Unit> units() => _unitsMemo ??= _group();

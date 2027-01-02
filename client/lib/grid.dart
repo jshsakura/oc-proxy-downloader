@@ -254,8 +254,33 @@ class _LineState extends State<_Line> {
     if (n != null && mounted) items[n].$2();
   }
 
+  /// 지난번에 그린 줄과 그때의 값입니다.
+  Object? _was;
+  Widget? _line;
+
+  /// 줄에 나오는 값이 그대로면 지난번 것을 돌려줍니다. 플러터는 같은 위젯이면 그 아래를 건너뜁니다.
   @override
   Widget build(BuildContext context) {
+    final app = widget.app, u = widget.u;
+    // 받는 중이거나 재시도를 기다리는 줄은 시간이 흐르기만 해도 글이 바뀝니다.
+    final moving = u.live || u.all.any((i) => i.retryAt.isNotEmpty);
+    final now = (
+      widget.kid ? (u.head.id, u.head.rev) : u,
+      hot,
+      app.sel.contains(u.id),
+      app.open.contains(u.id),
+      u.all.any((i) => app.audits.contains(i.id)),
+      app.pal,
+      app.words,
+      app.canUnpack,
+      widget.cols.map((k) => '$k${app.colWidth(k)}').join(),
+    );
+    if (moving || _line == null || now != _was) _line = _draw(context);
+    _was = now;
+    return _line!;
+  }
+
+  Widget _draw(BuildContext context) {
     final app = widget.app, u = widget.u, p = app.pal, kid = widget.kid, cols = widget.cols;
     final picked = app.sel.contains(u.id), isOpen = app.open.contains(u.id);
     final a = mainAction(app, u), warn = u.item?.kind == 'auth_required' && u.st == 'fail';
@@ -342,9 +367,8 @@ class _LineState extends State<_Line> {
                 height: 6,
                 child: Stack(children: [
                   Positioned.fill(child: ColoredBox(color: p.up)),
-                  AnimatedFractionallySizedBox(
-                    duration: const Duration(milliseconds: 900),
-                    widthFactor: full ? 1 : (u.p / 100).clamp(0.0, 1.0),
+                  Grow(
+                    full ? 1 : u.p / 100,
                     child: ColoredBox(color: full ? p.good : u.st == 'fail' ? stColor('fail', p) : u.st == 'stop' ? p.soft : hit, child: const SizedBox.expand()),
                   ),
                 ]),
@@ -405,7 +429,7 @@ class StatePill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 9),
         decoration: BoxDecoration(color: c.withValues(alpha: p.light ? .1 : .16), borderRadius: BorderRadius.circular(7)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (i != null && (app.audits.contains(i.id) || i.ex == 'running') || u.live) ...[SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: c)), const SizedBox(width: 6)],
+          if (i != null && (app.audits.contains(i.id) || i.ex == 'running') || u.live) ...[Spin(size: 10, color: c), const SizedBox(width: 6)],
           Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1, style: ts(12, c, w: FontWeight.w700, num: true)))),
         ]),
       ),

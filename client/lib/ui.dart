@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -370,5 +371,86 @@ class FocusArea extends StatelessWidget {
   Widget build(BuildContext context) => MouseRegion(
         cursor: SystemMouseCursors.text,
         child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: node.requestFocus, child: child),
+      );
+}
+
+/// 화면에 있는 모든 [Spin] 이 함께 쓰는 시계입니다. 도는 것이 없으면 멈춥니다.
+class _Beat extends ChangeNotifier {
+  Timer? _timer;
+  int step = 0;
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    _timer ??= Timer.periodic(const Duration(milliseconds: 125), (_) {
+      step++;
+      notifyListeners();
+    });
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (hasListeners) return;
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
+final _beat = _Beat();
+
+/// 도는 표시입니다. 몇 시간씩 켜져 있으므로 초당 60번이 아니라 8번만, 그것도 이 자리만 다시 그립니다.
+class Spin extends StatelessWidget {
+  const Spin({super.key, required this.size, required this.color});
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(child: CustomPaint(size: Size.square(size), painter: _Arc(color)));
+}
+
+class _Arc extends CustomPainter {
+  _Arc(this.color) : super(repaint: _beat);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width * .15;
+    canvas.drawArc((Offset.zero & size).deflate(w / 2), _beat.step % 8 * pi / 4, pi * 1.4, false, Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..strokeCap = StrokeCap.round);
+  }
+
+  @override
+  bool shouldRepaint(_Arc old) => old.color != color;
+}
+
+/// 왼쪽에서 차오르는 막대입니다. 눈에 띄게 늘 때만 부드럽게 움직입니다.
+class Grow extends StatefulWidget {
+  const Grow(this.to, {super.key, required this.child});
+  final double to;
+  final Widget child;
+
+  @override
+  State<Grow> createState() => _GrowState();
+}
+
+class _GrowState extends State<Grow> {
+  bool far = false;
+
+  @override
+  void didUpdateWidget(Grow old) {
+    super.didUpdateWidget(old);
+    if (old.to != widget.to) far = (old.to - widget.to).abs() > .04;
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedFractionallySizedBox(
+        duration: Duration(milliseconds: far ? 500 : 0),
+        alignment: Alignment.centerLeft,
+        widthFactor: widget.to.clamp(0.0, 1.0),
+        child: widget.child,
       );
 }
